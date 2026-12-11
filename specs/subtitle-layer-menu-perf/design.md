@@ -8,11 +8,11 @@ Android TV 的硬件视频平面在应用窗口之上。`setZOrderMediaOverlay` 
 
 ## 字幕层
 
-- libass 可用时，字幕 Surface 在创建前调用 `setZOrderOnTop(true)`。像素 alpha 为 0 的地方仍能看到控制条。
-- 清屏只在尺寸变化时做一次。清屏返回不透明时，只降层一次，避免 z-order 重建 Surface 形成循环。
+- 字幕 Surface 只用 `setZOrderMediaOverlay(true)`。不要 `setZOrderOnTop`：全屏半透明层会让 SurfaceFlinger 把视频从硬件平面拉下来做 GPU 合成，Amlogic 上会掉到个位数帧率。
+- 清屏只在尺寸变化时做一次。清屏结果不改变 z-order。
 - 合成器接受 `WINDOW_FORMAT_RGBA_8888` 和 AHARDWAREBUFFER BGRA（格式 5）。alpha 仍是直通，不改预乘。
 - 同一块 Surface 连续三次格式失败后，会话停止再排队渲染，直到绑定了不同的 surface 或尺寸，或开始下一段媒体。
-- 内嵌 mpv 增加 `sub-visibility=yes` 与 `blend-subtitles=yes`。不改 `vo=gpu-next`，也不把 `mediacodec-copy` 放到硬解列表前面。
+- 内嵌 mpv 不设置 `blend-subtitles`。这个选项会把每一帧字幕烧进画面，硬解直出被关掉，帧率同样会垮。
 
 ## 播放菜单
 
