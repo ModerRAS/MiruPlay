@@ -40,9 +40,11 @@ import java.net.URL
 import java.util.Collections
 import kotlin.math.max
 
+internal const val PosterDecodedImageEdge = 640
+
 private object RemoteImageCache {
     private const val MAX_MEMORY_CACHE_KIB = 24 * 1024
-    private const val MAX_DECODED_IMAGE_EDGE = 1_024
+    const val DEFAULT_DECODED_IMAGE_EDGE = 1_024
     private const val MAX_PARALLEL_IMAGE_LOADS = 4
 
     private val cache = object : LruCache<String, ImageBitmap>(MAX_MEMORY_CACHE_KIB) {
@@ -53,36 +55,36 @@ private object RemoteImageCache {
     private val loadSemaphore = Semaphore(MAX_PARALLEL_IMAGE_LOADS)
     private val loggedFailureKeys = Collections.synchronizedSet(mutableSetOf<String>())
 
-    fun get(localPath: String?, url: String?): ImageBitmap? =
-        localPath?.takeIf { it.isNotBlank() }?.let { cache.get(localCacheKey(it)) }
-            ?: url?.takeIf { it.isNotBlank() }?.let { cache.get(remoteCacheKey(it)) }
+    fun get(localPath: String?, url: String?, maxEdge: Int): ImageBitmap? =
+        localPath?.takeIf { it.isNotBlank() }?.let { cache.get(localCacheKey(it, maxEdge)) }
+            ?: url?.takeIf { it.isNotBlank() }?.let { cache.get(remoteCacheKey(it, maxEdge)) }
 
     private fun put(key: String, bitmap: ImageBitmap) {
         cache.put(key, bitmap)
     }
 
-    suspend fun load(context: Context, localPath: String?, url: String?): ImageBitmap? = loadSemaphore.withPermit {
+    suspend fun load(context: Context, localPath: String?, url: String?, maxEdge: Int): ImageBitmap? = loadSemaphore.withPermit {
         withContext(Dispatchers.IO) {
-            loadBlocking(context, localPath, url)
+            loadBlocking(context, localPath, url, maxEdge)
         }
     }
 
-    private fun loadBlocking(context: Context, localPath: String?, url: String?): ImageBitmap? {
-        get(localPath, url)?.let { return it }
+    private fun loadBlocking(context: Context, localPath: String?, url: String?, maxEdge: Int): ImageBitmap? {
+        get(localPath, url, maxEdge)?.let { return it }
 
         localPath?.takeIf { it.isNotBlank() }?.let { path ->
-            val key = localCacheKey(path)
-            decode(File(path))?.let { bitmap ->
+            val key = localCacheKey(path, maxEdge)
+            decode(File(path), maxEdge)?.let { bitmap ->
                 put(key, bitmap)
                 return bitmap
             }
         }
 
         val remoteUrl = url?.takeIf { it.isNotBlank() } ?: return null
-        val remoteKey = remoteCacheKey(remoteUrl)
+        val remoteKey = remoteCacheKey(remoteUrl, maxEdge)
 
         val file = cacheFile(context, remoteUrl)
-        decode(file)?.let { bitmap ->
+        decode(file, maxEdge)?.let { bitmap ->
             put(remoteKey, bitmap)
             return bitmap
         }
@@ -123,7 +125,7 @@ private object RemoteImageCache {
             } finally {
                 temp.delete()
             }
-            decode(file)
+            decode(file, maxEdge)
         }.onFailure { error ->
             if (loggedFailureKeys.add(failureKey)) {
                 MiruLog.w(
@@ -139,7 +141,7 @@ private object RemoteImageCache {
         }
     }
 
-    private fun decode(file: File): ImageBitmap? {
+    private fun decode(file: File, maxEdge: Int): ImageBitmap? {
         if (!file.exists() || file.length() <= 0L) return null
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -147,14 +149,15 @@ private object RemoteImageCache {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         val options = BitmapFactory.Options().apply {
-            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight)
+            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
         }
         return BitmapFactory.decodeFile(file.absolutePath, options)?.asImageBitmap()
     }
 
-    private fun calculateInSampleSize(width: Int, height: Int): Int {
+    private fun calculateInSampleSize(width: Int, height: Int, maxEdge: Int): Int {
+        val edge = maxEdge.coerceAtLeast(1)
         var sampleSize = 1
-        while (width / sampleSize > MAX_DECODED_IMAGE_EDGE || height / sampleSize > MAX_DECODED_IMAGE_EDGE) {
+        while (width / sampleSize > edge || height / sampleSize > edge) {
             sampleSize *= 2
         }
         return sampleSize
@@ -164,9 +167,9 @@ private object RemoteImageCache {
         return File(File(context.cacheDir, "miruplay_image_cache"), cacheKey(url))
     }
 
-    private fun localCacheKey(path: String): String = "local:$path"
+    private fun localCacheKey(path: String, maxEdge: Int): String = "local:$maxEdge:$path"
 
-    private fun remoteCacheKey(url: String): String = "remote:$url"
+    private fun remoteCacheKey(url: String, maxEdge: Int): String = "remote:$maxEdge:$url"
 
     private fun cacheKey(url: String): String {
         return MessageDigest.getInstance("SHA-256")
@@ -182,15 +185,21 @@ fun RemoteImage(
     localPath: String? = null,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    maxDecodedEdge: Int = RemoteImageCache.DEFAULT_DECODED_IMAGE_EDGE,
     placeholder: @Composable () -> Unit = { ImagePlaceholder() }
 ) {
     val context = LocalContext.current.applicationContext
-    val bitmapState = produceState<ImageBitmap?>(initialValue = null, key1 = localPath, key2 = url) {
+    val bitmapState = produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = localPath,
+        key2 = url,
+        key3 = maxDecodedEdge,
+    ) {
         val localTarget = localPath?.takeIf { it.isNotBlank() }
         val remoteTarget = url?.takeIf { it.isNotBlank() }
         if (localTarget == null && remoteTarget == null) return@produceState
-        value = RemoteImageCache.get(localTarget, remoteTarget)
-            ?: RemoteImageCache.load(context, localTarget, remoteTarget)
+        value = RemoteImageCache.get(localTarget, remoteTarget, maxDecodedEdge)
+            ?: RemoteImageCache.load(context, localTarget, remoteTarget, maxDecodedEdge)
     }
 
     val bitmap = bitmapState.value

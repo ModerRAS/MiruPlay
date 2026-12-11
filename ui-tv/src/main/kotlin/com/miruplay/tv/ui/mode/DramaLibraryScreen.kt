@@ -16,10 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
@@ -86,8 +85,6 @@ fun DramaLibraryScreen(
     viewModel: DramaLibraryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val scanState by viewModel.scanState.collectAsStateWithLifecycle()
-    val activeScan = scanState as? LibraryScanState.Scanning
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner) {
@@ -104,13 +101,12 @@ fun DramaLibraryScreen(
 
     OverscanContainer {
         Column(modifier = Modifier.fillMaxSize()) {
-            DramaLibraryHeader(
-                activeScan = activeScan,
-                onScan = viewModel::scanNow,
-                onCancelScan = viewModel::cancelScan,
+            DramaLibraryScreenHeader(
+                viewModel = viewModel,
                 onNavigateToSettings = onNavigateToSettings,
             )
 
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (val uiState = state) {
                 DramaLibraryUiState.Loading -> LoadingIndicator()
                 DramaLibraryUiState.NoSources -> {
@@ -138,11 +134,27 @@ fun DramaLibraryScreen(
                     DramaLibraryContent(
                         state = uiState,
                         onNavigateToDetail = onNavigateToDetail,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
+            }
         }
     }
+}
+
+@Composable
+private fun DramaLibraryScreenHeader(
+    viewModel: DramaLibraryViewModel,
+    onNavigateToSettings: () -> Unit,
+) {
+    val scanState by viewModel.scanState.collectAsStateWithLifecycle()
+    DramaLibraryHeader(
+        activeScan = scanState as? LibraryScanState.Scanning,
+        onScan = viewModel::scanNow,
+        onCancelScan = viewModel::cancelScan,
+        onNavigateToSettings = onNavigateToSettings,
+    )
 }
 
 @Composable
@@ -295,132 +307,110 @@ private fun DramaScanProgressBanner(
     }
 }
 
+private const val DramaPosterColumns = 6
+
 @Composable
 private fun DramaLibraryContent(
     state: DramaLibraryUiState.Ready,
     onNavigateToDetail: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+    val posterRows = androidx.compose.runtime.remember(state.browseSections) {
+        state.browseSections.map { section ->
+            section.title to section.series.chunked(DramaPosterColumns)
+        }
+    }
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = 28.dp),
     ) {
-        state.scanNotice?.let { notice ->
-            DramaLibraryNoticeBanner(notice)
-            Spacer(Modifier.height(18.dp))
+        val scanNotice = state.scanNotice
+        if (scanNotice != null) {
+            item(key = "scan-notice") {
+                DramaLibraryNoticeBanner(scanNotice)
+                Spacer(Modifier.height(18.dp))
+            }
         }
 
         if (state.featuredSeries.isNotEmpty()) {
-            DramaSectionHeader(
-                title = libraryFeaturedSectionTitle(),
-                trailing = libraryCollectedCountLabel(state.totalSeriesCount).resolve(),
-            )
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = PaddingValues(end = 24.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 30.dp),
-            ) {
-                items(state.featuredSeries, key = { it.id }) { series ->
-                    FeatureAnimeCard(
-                        anime = series.toAnimeProxy(),
-                        subtitle = series.dramaFeatureSubtitle(),
-                        backdropPlaceholder = { DramaBackdropArtworkPlaceholder(title = series.displayTitle()) },
-                        posterPlaceholder = { DramaPosterArtworkPlaceholder(title = series.displayTitle()) },
-                        onClick = { onNavigateToDetail(series.id) },
-                    )
+            item(key = "featured") {
+                DramaSectionHeader(
+                    title = libraryFeaturedSectionTitle(),
+                    trailing = libraryCollectedCountLabel(state.totalSeriesCount).resolve(),
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(end = 24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 30.dp),
+                ) {
+                    items(state.featuredSeries, key = { it.id }) { series ->
+                        FeatureAnimeCard(
+                            anime = series.toAnimeProxy(),
+                            subtitle = series.dramaFeatureSubtitle(),
+                            backdropPlaceholder = { DramaBackdropArtworkPlaceholder(title = series.displayTitle()) },
+                            posterPlaceholder = { DramaPosterArtworkPlaceholder(title = series.displayTitle()) },
+                            onClick = { onNavigateToDetail(series.id) },
+                        )
+                    }
                 }
             }
         }
 
         if (state.continueWatching.isNotEmpty()) {
-            DramaSectionHeader(title = libraryContinueWatchingSectionTitle())
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(end = 24.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 30.dp),
-            ) {
-                items(state.continueWatching, key = { it.episode.id }) { item ->
-                    AnimePosterCard(
-                        anime = item.series.toAnimeProxy(),
-                        subtitle = dramaContinueWatchingSubtitle(item.episode.episodeNumber, item.progress),
-                        progress = dramaEpisodeProgressIndicatorFraction(item.episode, item.progress),
-                        imagePlaceholder = { DramaPosterArtworkPlaceholder(title = item.series.displayTitle()) },
-                        onClick = { onNavigateToDetail(item.series.id) },
-                    )
+            item(key = "continue") {
+                DramaSectionHeader(title = libraryContinueWatchingSectionTitle())
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(end = 24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 30.dp),
+                ) {
+                    items(state.continueWatching, key = { it.episode.id }) { item ->
+                        AnimePosterCard(
+                            anime = item.series.toAnimeProxy(),
+                            subtitle = dramaContinueWatchingSubtitle(item.episode.episodeNumber, item.progress),
+                            progress = dramaEpisodeProgressIndicatorFraction(item.episode, item.progress),
+                            imagePlaceholder = { DramaPosterArtworkPlaceholder(title = item.series.displayTitle()) },
+                            onClick = { onNavigateToDetail(item.series.id) },
+                        )
+                    }
                 }
             }
         }
 
         if (state.recentlyAdded.isNotEmpty()) {
-            DramaSectionHeader(title = libraryRecentlyAddedSectionTitle())
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(end = 24.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 30.dp),
-            ) {
-                items(state.recentlyAdded, key = { it.id }) { series ->
-                    AnimePosterCard(
-                        anime = series.toAnimeProxy(),
-                        subtitle = series.dramaPosterSubtitle(),
-                        imagePlaceholder = { DramaPosterArtworkPlaceholder(title = series.displayTitle()) },
-                        onClick = { onNavigateToDetail(series.id) },
-                    )
+            item(key = "recent") {
+                DramaSectionHeader(title = libraryRecentlyAddedSectionTitle())
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(end = 24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 30.dp),
+                ) {
+                    items(state.recentlyAdded, key = { it.id }) { series ->
+                        AnimePosterCard(
+                            anime = series.toAnimeProxy(),
+                            subtitle = series.dramaPosterSubtitle(),
+                            imagePlaceholder = { DramaPosterArtworkPlaceholder(title = series.displayTitle()) },
+                            onClick = { onNavigateToDetail(series.id) },
+                        )
+                    }
                 }
             }
         }
 
-        DramaSectionHeader(
-            title = libraryPosterWallSectionTitle(),
-            trailing = libraryCollectedCountLabel(state.totalSeriesCount).resolve(),
-        )
-        Column(
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 28.dp),
-        ) {
-            state.browseSections.forEach { section ->
-                val browseTitle = section.title
-                if (browseTitle != null && browseTitle.fallback.isNotBlank()) {
-                    Text(
-                        text = browseTitle.resolve(),
-                        style = TvTypography.body,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(bottom = 10.dp),
-                    )
-                }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 10.dp),
-                ) {
-                    section.series.chunked(6).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            row.forEach { item ->
-                                AnimePosterCard(
-                                    anime = item.toAnimeProxy(),
-                                    subtitle = item.dramaPosterSubtitle(),
-                                    width = 170.dp,
-                                    height = 254.dp,
-                                    imagePlaceholder = { DramaPosterArtworkPlaceholder(title = item.displayTitle()) },
-                                    onClick = { onNavigateToDetail(item.id) },
-                                )
-                            }
-                            repeat((6 - row.size).coerceAtLeast(0)) {
-                                Box(modifier = Modifier.width(170.dp))
-                            }
-                        }
-                    }
-                }
-            }
-            if (state.browseSections.isEmpty()) {
+        item(key = "poster-wall-header") {
+            DramaSectionHeader(
+                title = libraryPosterWallSectionTitle(),
+                trailing = libraryCollectedCountLabel(state.totalSeriesCount).resolve(),
+            )
+        }
+        if (posterRows.isEmpty()) {
+            item(key = "poster-wall-fallback") {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(end = 24.dp),
@@ -436,6 +426,56 @@ private fun DramaLibraryContent(
                     }
                 }
             }
+        } else {
+            for ((sectionIndex, entry) in posterRows.withIndex()) {
+                val (browseTitle, rows) = entry
+                if (browseTitle != null && browseTitle.fallback.isNotBlank()) {
+                    item(key = "poster-section-$sectionIndex") {
+                        Text(
+                            text = browseTitle.resolve(),
+                            style = TvTypography.body,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(bottom = 10.dp),
+                        )
+                    }
+                }
+                items(
+                    items = rows,
+                    key = { row -> "poster-$sectionIndex-${row.first().id}" },
+                ) { row ->
+                    DramaPosterRow(
+                        row = row,
+                        onNavigateToDetail = onNavigateToDetail,
+                        modifier = Modifier.padding(bottom = 18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DramaPosterRow(
+    row: List<com.miruplay.tv.model.DramaSeries>,
+    onNavigateToDetail: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        row.forEach { item ->
+            AnimePosterCard(
+                anime = item.toAnimeProxy(),
+                subtitle = item.dramaPosterSubtitle(),
+                width = 170.dp,
+                height = 254.dp,
+                imagePlaceholder = { DramaPosterArtworkPlaceholder(title = item.displayTitle()) },
+                onClick = { onNavigateToDetail(item.id) },
+            )
+        }
+        repeat((DramaPosterColumns - row.size).coerceAtLeast(0)) {
+            Box(modifier = Modifier.width(170.dp))
         }
     }
 }

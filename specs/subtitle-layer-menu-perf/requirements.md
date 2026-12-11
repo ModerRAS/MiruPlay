@@ -28,3 +28,14 @@
 2. When 焦点在播放按钮上变化，the MiruPlay shall 用绘制缩放，不因此重新布局。
 3. While 控制条已经可见，when 用户再次按键只是重置自动隐藏，the MiruPlay shall 不因此重绘整个播放页。
 4. While 控制条可见，when 轨道列表没有变化，the MiruPlay shall 至少间隔 2 秒才重新读取轨道。
+
+### 需求 3 - 主界面海报墙和剧集列表
+
+**用户故事：** 作为在主界面选番的人，我希望番剧列表和每部作品的剧集列表移动焦点时保持顺畅。
+
+#### 验收标准
+
+1. When 资料库里的番剧数量超过一屏，the MiruPlay shall 只组合当前视口附近的海报，而不是一次排完所有海报。
+2. When 焦点在海报或剧集行上移动，the MiruPlay shall 不因此重新测量整页。
+3. While 资料库正在扫描，when 扫描进度更新，the MiruPlay shall 只刷新进度条，不重组已经显示的海报墙。
+4. When 打开一部作品，the MiruPlay shall 只组合视口内的剧集行。

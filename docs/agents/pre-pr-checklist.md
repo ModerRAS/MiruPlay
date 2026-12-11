@@ -413,6 +413,7 @@ Own checks：
 - 单测 `EmbeddedMpvSessionOptionsTest`：内嵌 mpv 打开 `sub-visibility=yes` 与 `blend-subtitles=yes`，字幕画进送显帧而不是单独 OSD 层
 - 宿主测试 `miruplay_ass_compositor_test`：BGRA 窗把红色写在红色通道，既有透明清除 / 脏矩形用例仍过
 - 播放菜单：进度只在时间轴子组合里 collect，画面/速度/字幕/音轨菜单不跟着 500ms 进度重绘；焦点缩放走 graphicsLayer，不触发布局
+- 主界面海报墙和每部作品的剧集列表只组合视口内的行；海报解码边长不超过 640；扫描进度不再带动整份海报墙重组
 
 Cross-checks：
 

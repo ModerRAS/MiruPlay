@@ -24,10 +24,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -41,8 +39,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -229,11 +227,8 @@ private fun DramaDetailContent(
         enabled = hasPlayableEpisodes,
     )
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "detail-header") {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -403,8 +398,13 @@ private fun DramaDetailContent(
                 message = actionMessage ?: uiText("drama_season_empty_state", "当前季还没有可播放剧集。").asError(),
                 onNavigateBack = onNavigateBack,
             )
-        } else {
-            episodes.forEach { (episode, progress) ->
+        }
+        }
+        if (episodes.isNotEmpty()) {
+            items(
+                items = episodes,
+                key = { (episode, _) -> episode.id },
+            ) { (episode, progress) ->
                 DramaEpisodeListItem(
                     episode = episode,
                     progress = dramaEpisodeProgressIndicatorFraction(episode, progress),
@@ -414,7 +414,9 @@ private fun DramaDetailContent(
                 )
             }
         }
-        Spacer(Modifier.height(28.dp))
+        item(key = "detail-bottom") {
+            Spacer(Modifier.height(28.dp))
+        }
     }
 }
 
@@ -827,7 +829,10 @@ private fun DramaEpisodeListItem(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
-            .scale(scale)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(8.dp))
             .background(if (isFocused) AccentBlue.copy(alpha = 0.68f) else CardBg)
             .border(
