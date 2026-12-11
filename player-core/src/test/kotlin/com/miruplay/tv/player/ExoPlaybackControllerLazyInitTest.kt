@@ -150,7 +150,7 @@ class ExoPlaybackControllerLazyInitTest {
     }
 
     @Test
-    fun `ijk unbind still removes without release and stop releases once`() = runBlocking {
+    fun `ijk unbind releases and drops the surface view so the next host rebuilds it`() = runBlocking {
         val controller = createController(CountingProvider { mockk<ExoPlayer>(relaxed = true) })
         val host = mockk<ViewGroup>(relaxed = true)
         val view = mockk<MiruIjkSurfaceView>(relaxed = true)
@@ -161,11 +161,13 @@ class ExoPlaybackControllerLazyInitTest {
 
         controller.unbindVlcVideoHost()
 
+        // A SurfaceView must not be reused across hosts (its Surface never comes back), so
+        // unbind releases it and clears the reference; the next host creates a fresh one.
+        verify(exactly = 1) { view.releasePlayer() }
         verify(exactly = 1) { host.removeView(view) }
-        verify(exactly = 0) { view.releasePlayer() }
-        assertSame(view, controller.privateField("ijkView"))
+        assertNull(controller.privateField("ijkView"))
         assertNull(controller.privateField("ijkHostView"))
-        assertFalse(controller.privateField("ijkPendingLoad"))
+        assertTrue(controller.privateField("ijkPendingLoad"))
 
         controller.stop()
 
