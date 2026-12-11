@@ -152,6 +152,7 @@ class ExoPlaybackController @Inject constructor(
     private var ijkSubtitleOverlay: LibassSubtitleSurfaceView? = null
     private var ijkSubtitlePayloads: List<List<LibassPayload>> = emptyList()
     private var ijkSubtitlePoller: Job? = null
+    private var ijkStartupWatchdogJob: Job? = null
     private var ijkVideoWidth = 0
     private var ijkVideoHeight = 0
     private var ijkEmbeddedTextTrackCount = 0
@@ -514,6 +515,8 @@ class ExoPlaybackController @Inject constructor(
             ijkSource = null
             ijkPendingLoad = false
             ijkPlaybackSpeed = 1.0f
+            ijkStartupWatchdogJob?.cancel()
+            ijkStartupWatchdogJob = null
             runCatching { ijkAndroidIo?.close() }
             ijkAndroidIo = null
             ijkRequestHeaders = emptyMap()
@@ -679,11 +682,15 @@ class ExoPlaybackController @Inject constructor(
     override fun bindVlcVideoHost(hostView: View) {
         val container = hostView as? ViewGroup ?: return
         if (_activeRenderBackend.value == PlaybackRenderBackend.EXPERIMENTAL_IJKPLAYER) {
+            // Adding the video SurfaceView from inside the host's layout pass leaves it
+            // unmeasured (0x0): no Surface is created, surfaceCreated never fires and IJK is
+            // never prepared, so every playback after the first hangs on a black screen.
+            // Bind from the message queue, once the host has its real size.
             ijkHostView = container
-            val view = ensureIjkView(container)
-            ensureIjkSubtitleOverlay(container)
-            if (_activeRenderBackend.value == PlaybackRenderBackend.EXPERIMENTAL_IJKPLAYER && ijkPendingLoad) {
-                ijkSource?.let { loadIjkSource(view, it) }
+            if (container.isInLayout) {
+                container.post { if (ijkHostView === container) bindIjkVideoHost(container) }
+            } else {
+                bindIjkVideoHost(container)
             }
             return
         }
@@ -712,6 +719,17 @@ class ExoPlaybackController @Inject constructor(
         }
     }
 
+    private fun bindIjkVideoHost(container: ViewGroup) {
+        if (_activeRenderBackend.value != PlaybackRenderBackend.EXPERIMENTAL_IJKPLAYER) return
+        ijkHostView = container
+        val view = ensureIjkView(container)
+        ensureIjkSubtitleOverlay(container)
+        val source = ijkSource ?: return
+        if (ijkPendingLoad || !view.hasActivePlaybackRequest()) {
+            loadIjkSource(view, source)
+        }
+    }
+
     override fun needsVlcVideoHostBinding(): Boolean =
         when (_activeRenderBackend.value) {
             PlaybackRenderBackend.EXPERIMENTAL_IJKPLAYER ->
@@ -727,11 +745,10 @@ class ExoPlaybackController @Inject constructor(
             (overlay.parent as? ViewGroup)?.removeView(overlay)
         }
         ijkSubtitleOverlay = null
-        ijkView?.let { view ->
-            (view.parent as? ViewGroup)?.removeView(view)
-        }
+        ijkView?.let(::releaseIjkView)
+        ijkView = null
         ijkHostView = null
-        if (ijkView == null) ijkPendingLoad = ijkSource != null
+        ijkPendingLoad = ijkSource != null
         val capturedEmbeddedMpvView = embeddedMpvView
         val capturedEmbeddedMpvHost = embeddedMpvHostView
         capturedEmbeddedMpvView?.let { view ->
@@ -1538,6 +1555,29 @@ class ExoPlaybackController @Inject constructor(
         ijkHostView?.let { host ->
             loadIjkSource(ensureIjkView(host), source)
         }
+        startIjkStartupWatchdog(source)
+    }
+
+    private fun startIjkStartupWatchdog(source: PlaybackSource) {
+        ijkStartupWatchdogJob?.cancel()
+        ijkStartupWatchdogJob = controllerScope.launch {
+            delay(IJK_STARTUP_TIMEOUT_MS)
+            if (ijkPlaying || ijkSource !== source) return@launch
+            val view = ijkView
+            MiruLog.w(
+                "IjkPlayback",
+                "IJK playback did not prepare in time",
+                attributes = mapOf(
+                    "source_uri" to source.uri,
+                    "host_bound" to (ijkHostView != null).toString(),
+                    "view_attached" to (view?.isAttachedToWindow == true).toString(),
+                    "view_width" to (view?.width ?: 0).toString(),
+                    "view_height" to (view?.height ?: 0).toString(),
+                    "surface_usable" to (view?.hasUsableSurface() == true).toString(),
+                ),
+            )
+            _state.value = PlaybackState.Error(source, IJK_STARTUP_ERROR_MESSAGE)
+        }
     }
 
     private suspend fun loadIjkExternalSubtitlePayloads(
@@ -1573,17 +1613,10 @@ class ExoPlaybackController @Inject constructor(
     private fun ensureIjkView(container: ViewGroup): MiruIjkSurfaceView {
         val existing = ijkView
         if (existing != null) {
-            if (existing.parent !== container) {
-                (existing.parent as? ViewGroup)?.removeView(existing)
-                container.addView(
-                    existing,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    ),
-                )
-            }
-            return existing
+            if (existing.parent === container) return existing
+            // A SurfaceView must not be moved between hosts: its Surface dies with the old
+            // window and never comes back, leaving playback stuck without a picture. Rebuild it.
+            releaseIjkView(existing)
         }
         return MiruIjkSurfaceView(context).also { view ->
             view.listener = object : MiruIjkPlayerListener {
@@ -1606,6 +1639,8 @@ class ExoPlaybackController @Inject constructor(
                         _fallbackReason.value = ijkSubtitleStatusFallbackReason(_fallbackReason.value)
                     }
                     ijkPlaying = true
+                    ijkStartupWatchdogJob?.cancel()
+                    ijkStartupWatchdogJob = null
                     _state.value = PlaybackState.Playing(activeSource, ijkPositionMs)
                     ijkSubtitleSession?.takeIf { selectedSubtitleTrackIndex != null }?.let { session ->
                         session.submitVideoFrame(ijkPositionMs * 1_000L, ijkVideoWidth, ijkVideoHeight)
@@ -1672,13 +1707,35 @@ class ExoPlaybackController @Inject constructor(
                 }
             }
             ijkView = view
-            container.addView(
-                view,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                ),
-            )
+            addIjkVideoView(container, view)
+        }
+    }
+
+    private fun addIjkVideoView(container: ViewGroup, view: MiruIjkSurfaceView) {
+        (view.parent as? ViewGroup)?.removeView(view)
+        container.addView(
+            view,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        // A SurfaceView added during the host's layout pass is never measured (0x0), so it gets
+        // no Surface. Ask for another layout pass instead of waiting for a callback that never comes.
+        view.requestLayout()
+        container.requestLayout()
+    }
+
+    private fun releaseIjkView(view: MiruIjkSurfaceView) {
+        // Keep the position so a rebuilt SurfaceView resumes instead of restarting.
+        runCatching { view.currentPositionMs() }.getOrDefault(0L).takeIf { it > 0L }?.let {
+            ijkPositionMs = it
+        }
+        runCatching { view.releasePlayer() }
+        (view.parent as? ViewGroup)?.removeView(view)
+        if (ijkView === view) {
+            ijkView = null
+            ijkPendingLoad = ijkSource != null
         }
     }
 
@@ -2247,6 +2304,8 @@ private const val REMOTE_FAST_FORWARD_MS = 30_000L
 private const val REMOTE_REWIND_MS = 10_000L
 private const val MAX_PLAYBACK_CLOCK_SAMPLES = 240
 private const val IJK_SUBTITLE_CLOCK_INTERVAL_MS = 100L
+private const val IJK_STARTUP_TIMEOUT_MS = 20_000L
+private const val IJK_STARTUP_ERROR_MESSAGE = "IJK 播放器未能启动：视频 Surface 不可用（请重试或切换播放器后端）"
 
 internal fun submitIjkSubtitleClockFrame(
     session: LibassSubtitleSession,

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.AttributeSet
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.ViewGroup
 import java.io.IOException
 import tv.danmaku.ijk.media.player.IjkMediaPlayer
 import tv.danmaku.ijk.media.player.IMediaPlayer
@@ -58,6 +59,20 @@ class MiruIjkSurfaceView @JvmOverloads constructor(
     private var request: MiruIjkPlaybackRequest? = null
     private var androidIoAdapter: IAndroidIO? = null
     private var surfaceReady = false
+    private var prepareScheduled = false
+    private var prepareRetryCount = 0
+
+    // A SurfaceView that is added while its host is being laid out is never measured: it stays
+    // 0x0, never gets a Surface and surfaceCreated never fires. Retry until it does.
+    private val prepareRetry = Runnable {
+        if (player == null && request != null) {
+            if (width <= 0 || height <= 0) {
+                requestLayout()
+                (parent as? ViewGroup)?.requestLayout()
+            }
+            if (!tryPrepare()) schedulePrepareRetry()
+        }
+    }
 
     init {
         holder.addCallback(this)
@@ -68,7 +83,36 @@ class MiruIjkSurfaceView @JvmOverloads constructor(
     fun load(request: MiruIjkPlaybackRequest) {
         releasePlayer()
         this.request = request
-        if (surfaceReady) prepare(request)
+        if (!tryPrepare()) schedulePrepareRetry()
+    }
+
+    /** True once a source has been requested for this view (or a player already exists). */
+    fun hasActivePlaybackRequest(): Boolean = request != null || player != null
+
+    /** True when the view is laid out and owns a live Surface to render into. */
+    fun hasUsableSurface(): Boolean =
+        surfaceReady && holder.surface?.isValid == true && width > 0 && height > 0
+
+    private fun tryPrepare(): Boolean {
+        val pending = request ?: return false
+        if (player != null) return true
+        if (!hasUsableSurface()) return false
+        if (prepareScheduled) return true
+        prepareScheduled = true
+        // Never start IJK from inside a layout/Surface callback: setDataSource opens the media
+        // source on the calling thread.
+        post {
+            prepareScheduled = false
+            if (player == null && request === pending) prepare(pending)
+        }
+        return true
+    }
+
+    private fun schedulePrepareRetry() {
+        if (prepareRetryCount >= MAX_PREPARE_RETRIES) return
+        prepareRetryCount++
+        removeCallbacks(prepareRetry)
+        postDelayed(prepareRetry, PREPARE_RETRY_INTERVAL_MS)
     }
 
     fun pausePlayback() {
@@ -123,6 +167,9 @@ class MiruIjkSurfaceView @JvmOverloads constructor(
     fun releasePlayer() {
         request = null
         androidIoAdapter = null
+        prepareScheduled = false
+        prepareRetryCount = 0
+        removeCallbacks(prepareRetry)
         player?.runCatching {
             setDisplay(null)
             release()
@@ -135,8 +182,16 @@ class MiruIjkSurfaceView @JvmOverloads constructor(
         val activePlayer = player
         if (activePlayer != null) {
             activePlayer.setDisplay(holder)
-        } else {
-            request?.let(::prepare)
+        } else if (!tryPrepare()) {
+            schedulePrepareRetry()
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && h > 0) {
+            prepareRetryCount = 0
+            if (player == null) tryPrepare()
         }
     }
 
@@ -201,5 +256,10 @@ class MiruIjkSurfaceView @JvmOverloads constructor(
 
     private fun publishAudioTracks() {
         listener?.onAudioTracksChanged(audioTracks(), selectedAudioRawStreamIndex())
+    }
+
+    private companion object {
+        private const val MAX_PREPARE_RETRIES = 40
+        private const val PREPARE_RETRY_INTERVAL_MS = 150L
     }
 }
