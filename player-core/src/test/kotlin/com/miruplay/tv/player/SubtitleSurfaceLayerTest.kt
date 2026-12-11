@@ -8,19 +8,8 @@ import org.junit.Test
 
 class SubtitleSurfaceLayerTest {
     @Test
-    fun `libass overlay is placed above the window`() {
-        assertEquals(
-            SubtitleSurfaceZOrder.ON_TOP,
-            subtitleSurfaceZOrder(nativeAssAvailable = true),
-        )
-    }
-
-    @Test
-    fun `missing libass keeps the overlay under the window`() {
-        assertEquals(
-            SubtitleSurfaceZOrder.MEDIA_OVERLAY,
-            subtitleSurfaceZOrder(nativeAssAvailable = false),
-        )
+    fun `subtitle surface stays on the media overlay`() {
+        assertEquals(SubtitleSurfaceZOrder.MEDIA_OVERLAY, subtitleSurfaceZOrder())
     }
 
     @Test
