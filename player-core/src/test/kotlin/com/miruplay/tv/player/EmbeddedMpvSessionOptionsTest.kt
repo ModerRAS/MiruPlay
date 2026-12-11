@@ -61,6 +61,8 @@ class EmbeddedMpvSessionOptionsTest {
         assertEquals(listOf("/tmp/test.glsl"), options.shaderPaths)
         assertEquals("1.25", options.extraOptions.getValue("speed"))
         assertEquals("no", options.extraOptions.getValue("sub-auto"))
+        assertEquals("yes", options.extraOptions.getValue("sub-visibility"))
+        assertEquals("yes", options.extraOptions.getValue("blend-subtitles"))
     }
 
     @Test

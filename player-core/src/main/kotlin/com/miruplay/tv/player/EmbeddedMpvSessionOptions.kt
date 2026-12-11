@@ -54,6 +54,11 @@ fun buildEmbeddedMpvSessionOptions(
             "osc" to "no",
             "input-default-bindings" to "yes",
             "sub-auto" to "no",
+            // gpu-next on Android can leave libass in a layer under the hardware
+            // video plane. Burning subtitles into the presented frame keeps them
+            // visible for every embedded-mpv playback, not only Exo/IJK overlays.
+            "sub-visibility" to "yes",
+            "blend-subtitles" to "yes",
         ) + buildAudioDspMpvOptions(audioDspConfig),
     )
 }

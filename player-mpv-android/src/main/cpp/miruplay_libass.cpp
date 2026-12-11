@@ -90,6 +90,7 @@ struct Session {
     int storage_width = 0;
     int storage_height = 0;
     bool rendered_first_frame = false;
+    int format_failures = 0;
     miruplay::ass_compositor::FrameState frame_state{};
 };
 
@@ -129,9 +130,31 @@ miruplay::ass_compositor::Buffer buffer_view(ANativeWindow_Buffer* buffer) {
     };
 }
 
-bool valid_rgba_buffer(const ANativeWindow_Buffer& buffer, int width, int height) {
-    return buffer.bits != nullptr && buffer.format == WINDOW_FORMAT_RGBA_8888 &&
-        buffer.width == width && buffer.height == height && buffer.stride >= buffer.width;
+// AHARDWAREBUFFER_FORMAT_B8G8R8A8_UNORM. Not in the NDK WINDOW_FORMAT enum, but
+// Mali and Amlogic gralloc still return it for a TRANSLUCENT window after an
+// RGBA_8888 request. Treating that as a hard failure skipped every blend.
+constexpr int kFormatBgra8888 = 5;
+
+bool subtitle_pixel_order(int format, miruplay::ass_compositor::PixelOrder* order) {
+    if (order == nullptr) return false;
+    if (format == WINDOW_FORMAT_RGBA_8888) {
+        *order = miruplay::ass_compositor::PixelOrder::Rgba;
+        return true;
+    }
+    if (format == kFormatBgra8888) {
+        *order = miruplay::ass_compositor::PixelOrder::Bgra;
+        return true;
+    }
+    return false;
+}
+
+bool usable_subtitle_buffer(
+    const ANativeWindow_Buffer& buffer,
+    int width,
+    int height,
+    miruplay::ass_compositor::PixelOrder* order) {
+    return buffer.bits != nullptr && buffer.width == width && buffer.height == height &&
+        buffer.stride >= buffer.width && subtitle_pixel_order(buffer.format, order);
 }
 
 LibassApi g_api;
@@ -215,19 +238,21 @@ void release_session(Session* session) {
     delete session;
 }
 
-bool clear_window(ANativeWindow* window, int width, int height) {
-    if (window == nullptr || width <= 0 || height <= 0) return false;
+// 1 = translucent buffer cleared, 0 = lock/config failed, -1 = opaque or unknown format.
+int clear_window(ANativeWindow* window, int width, int height) {
+    if (window == nullptr || width <= 0 || height <= 0) return 0;
     if (ANativeWindow_setBuffersGeometry(window, width, height, WINDOW_FORMAT_RGBA_8888) != 0) {
         LOGW("Could not configure subtitle surface %dx%d", width, height);
-        return false;
+        return 0;
     }
     ANativeWindow_Buffer buffer {};
     ARect dirty {0, 0, width, height};
     if (ANativeWindow_lock(window, &buffer, &dirty) != 0) {
         LOGW("Could not lock subtitle surface");
-        return false;
+        return 0;
     }
-    if (!valid_rgba_buffer(buffer, width, height)) {
+    miruplay::ass_compositor::PixelOrder order = miruplay::ass_compositor::PixelOrder::Rgba;
+    if (!usable_subtitle_buffer(buffer, width, height, &order)) {
         LOGW(
             "Unexpected subtitle buffer geometry/format actual=%dx%d stride=%d format=%d",
             buffer.width,
@@ -235,7 +260,7 @@ bool clear_window(ANativeWindow* window, int width, int height) {
             buffer.stride,
             buffer.format);
         ANativeWindow_unlockAndPost(window);
-        return false;
+        return -1;
     }
     miruplay::ass_compositor::clear(
         buffer_view(&buffer),
@@ -243,7 +268,7 @@ bool clear_window(ANativeWindow* window, int width, int height) {
             {dirty.left, dirty.top, dirty.right, dirty.bottom},
             buffer.width,
             buffer.height));
-    return ANativeWindow_unlockAndPost(window) == 0;
+    return ANativeWindow_unlockAndPost(window) == 0 ? 1 : 0;
 }
 
 bool copy_byte_array(JNIEnv* env, jbyteArray source, std::vector<char>* target) {
@@ -390,6 +415,7 @@ Java_is_xyz_mpv_subtitle_JniNativeAssCalls_nativeRender(
     if (session->frame_width != frame_width || session->frame_height != frame_height) {
         session->frame_width = frame_width;
         session->frame_height = frame_height;
+        session->format_failures = 0;
         g_api.set_frame_size(session->renderer, frame_width, frame_height);
     }
     if (storage_width > 0 && storage_height > 0 &&
@@ -432,6 +458,7 @@ Java_is_xyz_mpv_subtitle_JniNativeAssCalls_nativeRender(
         content);
     // Unchanged frames do not acquire, lock, clear, blend, or post a surface buffer.
     if (!plan.post) return 0;
+    if (session->format_failures >= 3) return -2;
 
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
     if (window == nullptr) return -1;
@@ -451,17 +478,21 @@ Java_is_xyz_mpv_subtitle_JniNativeAssCalls_nativeRender(
         ANativeWindow_release(window);
         return -1;
     }
-    if (!valid_rgba_buffer(buffer, frame_width, frame_height)) {
+    miruplay::ass_compositor::PixelOrder pixel_order = miruplay::ass_compositor::PixelOrder::Rgba;
+    if (!usable_subtitle_buffer(buffer, frame_width, frame_height, &pixel_order)) {
+        session->format_failures += 1;
         LOGW(
-            "Unexpected subtitle buffer geometry/format actual=%dx%d stride=%d format=%d",
+            "Unexpected subtitle buffer geometry/format actual=%dx%d stride=%d format=%d failures=%d",
             buffer.width,
             buffer.height,
             buffer.stride,
-            buffer.format);
+            buffer.format,
+            session->format_failures);
         ANativeWindow_unlockAndPost(window);
         ANativeWindow_release(window);
-        return -1;
+        return session->format_failures >= 3 ? -2 : -1;
     }
+    session->format_failures = 0;
 
     auto actual_dirty = miruplay::ass_compositor::clamp_rect(
         {dirty.left, dirty.top, dirty.right, dirty.bottom},
@@ -475,7 +506,7 @@ Java_is_xyz_mpv_subtitle_JniNativeAssCalls_nativeRender(
     const auto target = buffer_view(&buffer);
     miruplay::ass_compositor::clear(target, actual_dirty);
     for (ASS_Image* image = images; image != nullptr; image = image->next) {
-        miruplay::ass_compositor::blend(target, image_view(image));
+        miruplay::ass_compositor::blend(target, image_view(image), pixel_order);
     }
     const int post_result = ANativeWindow_unlockAndPost(window);
     const auto commit_end = std::chrono::steady_clock::now();
@@ -534,9 +565,24 @@ Java_is_xyz_mpv_subtitle_JniNativeAssCalls_nativeClearSurface(
     }
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
     if (window == nullptr) return JNI_FALSE;
-    const bool cleared = clear_window(window, width, height);
+    const int cleared = clear_window(window, width, height);
     ANativeWindow_release(window);
-    return cleared ? JNI_TRUE : JNI_FALSE;
+    return cleared == 1 ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_is_xyz_mpv_subtitle_JniNativeAssCalls_nativeClearTransparent(
+    JNIEnv* env,
+    jobject,
+    jobject surface,
+    jint width,
+    jint height) {
+    if (surface == nullptr) return 0;
+    ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
+    if (window == nullptr) return 0;
+    const int cleared = clear_window(window, width, height);
+    ANativeWindow_release(window);
+    return cleared;
 }
 
 extern "C" JNIEXPORT void JNICALL

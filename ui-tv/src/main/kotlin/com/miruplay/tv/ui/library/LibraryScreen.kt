@@ -6,11 +6,10 @@ import androidx.compose.ui.res.stringResource
 import com.miruplay.tv.ui.tv.R
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,15 +75,12 @@ fun LibraryScreen(
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.state.collectAsStateWithLifecycle()
-    val scanState by viewModel.scanState.collectAsStateWithLifecycle()
-    val activeScan = scanState as? LibraryScanState.Scanning
     val lifecycleOwner = LocalLifecycleOwner.current
     var searchQuery by remember { mutableStateOf("") }
     var searchActive by remember { mutableStateOf(false) }
     var restoreSearchFocus by remember { mutableStateOf(false) }
     val headerFocusRequester = remember { FocusRequester() }
     val contentState = uiState as? LibraryUiState.HasContent
-    val libraryScrollState = rememberScrollState()
     val initialContentFocus = rememberInitialFocusHandle(
         key = contentState?.allAnime?.firstOrNull()?.id,
         enabled = contentState != null,
@@ -118,15 +114,9 @@ fun LibraryScreen(
     }
     
     OverscanContainer {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (contentState != null) Modifier.verticalScroll(libraryScrollState) else Modifier,
-                )
-        ) {
-            LibraryHeader(
-                activeScan = activeScan,
+        Column(modifier = Modifier.fillMaxSize()) {
+            LibraryScreenHeader(
+                viewModel = viewModel,
                 searchQuery = searchQuery,
                 searchActive = searchActive,
                 headerFocusRequester = headerFocusRequester,
@@ -139,12 +129,11 @@ fun LibraryScreen(
                         restoreSearchFocus = true
                     }
                 },
-                onScan = { viewModel.scanNow() },
-                onCancelScan = { viewModel.cancelScan() },
                 onNavigateToSettings = onNavigateToSettings,
                 onNavigateToSchedule = onNavigateToSchedule,
             )
-            
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (val state = uiState) {
                 is LibraryUiState.Loading -> {
                     LoadingIndicator()
@@ -183,12 +172,42 @@ fun LibraryScreen(
                         searchQuery = searchQuery,
                         initialContentFocus = initialContentFocus,
                         onPrimaryDirectionUp = { headerFocusRequester.requestFocus() },
-                        onNavigateToDetail = onNavigateToDetail
+                        onNavigateToDetail = onNavigateToDetail,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
+            }
         }
     }
+}
+
+@Composable
+private fun LibraryScreenHeader(
+    viewModel: LibraryViewModel,
+    searchQuery: String,
+    searchActive: Boolean,
+    headerFocusRequester: FocusRequester,
+    contentFocusRequester: FocusRequester,
+    onSearchQueryChange: (String) -> Unit,
+    onSearchActiveChange: (Boolean) -> Unit,
+    onNavigateToSettings: () -> Unit,
+    onNavigateToSchedule: () -> Unit,
+) {
+    val scanState by viewModel.scanState.collectAsStateWithLifecycle()
+    LibraryHeader(
+        activeScan = scanState as? LibraryScanState.Scanning,
+        searchQuery = searchQuery,
+        searchActive = searchActive,
+        headerFocusRequester = headerFocusRequester,
+        contentFocusRequester = contentFocusRequester,
+        onSearchQueryChange = onSearchQueryChange,
+        onSearchActiveChange = onSearchActiveChange,
+        onScan = { viewModel.scanNow() },
+        onCancelScan = { viewModel.cancelScan() },
+        onNavigateToSettings = onNavigateToSettings,
+        onNavigateToSchedule = onNavigateToSchedule,
+    )
 }
 
 @Composable
@@ -395,6 +414,8 @@ private fun scanProgressDetail(state: LibraryScanState.Scanning): String {
     return if (path.isBlank()) files else "$files · $path"
 }
 
+private const val LibraryPosterColumns = 6
+
 @Composable
 private fun LibraryContent(
     continueWatching: List<ProgressWithEpisode>,
@@ -405,7 +426,8 @@ private fun LibraryContent(
     searchQuery: String,
     initialContentFocus: InitialFocusHandle,
     onPrimaryDirectionUp: () -> Unit,
-    onNavigateToDetail: (String) -> Unit
+    onNavigateToDetail: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val normalizedQuery = searchQuery.trim()
     val library = remember(allAnime, normalizedQuery) {
@@ -424,148 +446,198 @@ private fun LibraryContent(
                 .thenBy { it.displayTitle() }
         ).take(8)
     }
+    val continueItems = remember(continueWatching) {
+        continueWatching.filter { it.anime != null }
+    }
+    val recentItems = remember(recentlyAdded) {
+        recentlyAdded.filter { it.id.isNotBlank() }
+    }
+    val searchRows = remember(library, normalizedQuery) {
+        if (normalizedQuery.isEmpty()) emptyList() else library.chunked(LibraryPosterColumns)
+    }
+    val posterRows = remember(posterWallSections) {
+        posterWallSections.map { section ->
+            section.title to section.anime.filter { it.id.isNotBlank() }.chunked(LibraryPosterColumns)
+        }
+    }
     val initialContentModifier = initialContentFocus.modifier()
+    val firstSearchId = searchRows.firstOrNull()?.firstOrNull()?.id
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        scanNotice?.let { notice ->
-            val noticeColor = if (notice is UiMessage.Error) WarningYellow else ProgressGreen
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(noticeColor.copy(alpha = 0.12f))
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                Text(
-                    text = notice.text.resolve(),
-                    style = TvTypography.body,
-                    color = TextPrimary,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        if (scanNotice != null) {
+            item(key = "scan-notice") {
+                val noticeColor = if (scanNotice is UiMessage.Error) WarningYellow else ProgressGreen
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 18.dp)
+                        .background(noticeColor.copy(alpha = 0.12f))
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Text(
+                        text = scanNotice.text.resolve(),
+                        style = TvTypography.body,
+                        color = TextPrimary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Spacer(Modifier.height(18.dp))
         }
 
         if (normalizedQuery.isNotEmpty()) {
-            SectionHeader(title = stringResource(R.string.library_search_results), trailing = libraryCollectedCountLabel(library.size).resolve())
-            if (library.isEmpty()) {
-                Text(text = stringResource(R.string.library_no_match), style = TvTypography.body, color = TextSecondary)
+            item(key = "search-header") {
+                SectionHeader(
+                    title = stringResource(R.string.library_search_results),
+                    trailing = libraryCollectedCountLabel(library.size).resolve(),
+                )
+            }
+            if (searchRows.isEmpty()) {
+                item(key = "search-empty") {
+                    Text(
+                        text = stringResource(R.string.library_no_match),
+                        style = TvTypography.body,
+                        color = TextSecondary,
+                    )
+                }
             } else {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp),
-                ) {
-                    library.chunked(6).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            row.forEach { anime ->
-                                AnimePosterCard(
-                                    anime = anime,
-                                    width = 170.dp,
-                                    height = 254.dp,
-                                    onClick = { onNavigateToDetail(anime.id) },
-                                    modifier = if (anime == library.first()) {
-                                        initialContentModifier
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                            }
-                        }
-                    }
+                items(
+                    items = searchRows,
+                    key = { row -> "search-${row.first().id}" },
+                ) { row ->
+                    LibraryPosterRow(
+                        row = row,
+                        onNavigateToDetail = onNavigateToDetail,
+                        focusedAnimeId = firstSearchId,
+                        focusedModifier = initialContentModifier,
+                        modifier = Modifier.padding(bottom = 18.dp),
+                    )
                 }
             }
         }
 
         if (normalizedQuery.isEmpty() && featured.isNotEmpty()) {
-            SectionHeader(title = libraryFeaturedSectionTitle().resolve(), trailing = libraryCollectedCountLabel(library.size).resolve())
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = PaddingValues(end = 24.dp),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 30.dp)
-            ) {
-                items(featured, key = { it.id }) { anime ->
-                    FeatureAnimeCard(
-                        anime = anime,
-                        onClick = { onNavigateToDetail(anime.id) },
-                        onDirectionUp = if (anime == featured.first()) onPrimaryDirectionUp else null,
-                        modifier = if (anime == featured.first()) {
-                            initialContentModifier
-                        } else {
-                            Modifier
-                        },
-                    )
-                }
-            }
-        }
-
-        if (normalizedQuery.isEmpty() && continueWatching.isNotEmpty()) {
-            SectionHeader(title = libraryContinueWatchingSectionTitle().resolve())
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(end = 24.dp),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 30.dp)
-            ) {
-                items(continueWatching.filter { it.anime != null }, key = { it.episode?.id ?: it.anime?.id.orEmpty() }) { item ->
-                    val anime = item.anime ?: return@items
-                    val animeId = anime.id
-                    val episode = item.episode
-                    val episodeNumber = episode?.episodeNumber
-                    AnimePosterCard(
-                        anime = anime,
-                        subtitle = libraryContinueWatchingSubtitle(episodeNumber),
-                        progress = episode?.progressFraction(item.progress) ?: 0f,
-                        onClick = { onNavigateToDetail(animeId) }
-                    )
-                }
-            }
-        }
-
-        if (normalizedQuery.isEmpty() && recentlyAdded.isNotEmpty()) {
-            SectionHeader(title = libraryRecentlyAddedSectionTitle().resolve())
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(end = 24.dp),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 30.dp)
-            ) {
-                items(recentlyAdded.filter { it.id.isNotBlank() }, key = { it.id }) { anime ->
-                    AnimePosterCard(
-                        anime = anime,
-                        onClick = { onNavigateToDetail(anime.id) }
-                    )
-                }
-            }
-        }
-
-        if (normalizedQuery.isEmpty() && posterWallSections.isNotEmpty()) {
-            SectionHeader(title = libraryPosterWallSectionTitle().resolve())
-            posterWallSections.forEach { section ->
-                val sectionTitle = section.title
-                if (sectionTitle != null && sectionTitle.fallback.isNotBlank()) {
-                    Text(
-                        text = sectionTitle.resolve(),
-                        style = TvTypography.body,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(bottom = 10.dp)
-                    )
-                }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)
+            item(key = "featured") {
+                SectionHeader(
+                    title = libraryFeaturedSectionTitle().resolve(),
+                    trailing = libraryCollectedCountLabel(library.size).resolve(),
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(end = 24.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 30.dp),
                 ) {
-                    section.anime.filter { it.id.isNotBlank() }.chunked(6).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            row.forEach { anime ->
-                                AnimePosterCard(
-                                    anime = anime,
-                                    width = 170.dp,
-                                    height = 254.dp,
-                                    onClick = { onNavigateToDetail(anime.id) }
-                                )
-                            }
-                        }
+                    items(featured, key = { it.id }) { anime ->
+                        FeatureAnimeCard(
+                            anime = anime,
+                            onClick = { onNavigateToDetail(anime.id) },
+                            onDirectionUp = if (anime.id == featured.first().id) onPrimaryDirectionUp else null,
+                            modifier = if (anime.id == featured.first().id) {
+                                initialContentModifier
+                            } else {
+                                Modifier
+                            },
+                        )
                     }
                 }
             }
+        }
+
+        if (normalizedQuery.isEmpty() && continueItems.isNotEmpty()) {
+            item(key = "continue") {
+                SectionHeader(title = libraryContinueWatchingSectionTitle().resolve())
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(end = 24.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 30.dp),
+                ) {
+                    items(continueItems, key = { it.episode?.id ?: it.anime?.id.orEmpty() }) { item ->
+                        val anime = item.anime ?: return@items
+                        val episode = item.episode
+                        AnimePosterCard(
+                            anime = anime,
+                            subtitle = libraryContinueWatchingSubtitle(episode?.episodeNumber),
+                            progress = episode?.progressFraction(item.progress) ?: 0f,
+                            onClick = { onNavigateToDetail(anime.id) },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (normalizedQuery.isEmpty() && recentItems.isNotEmpty()) {
+            item(key = "recent") {
+                SectionHeader(title = libraryRecentlyAddedSectionTitle().resolve())
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(end = 24.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 30.dp),
+                ) {
+                    items(recentItems, key = { it.id }) { anime ->
+                        AnimePosterCard(
+                            anime = anime,
+                            onClick = { onNavigateToDetail(anime.id) },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (normalizedQuery.isEmpty() && posterRows.isNotEmpty()) {
+            item(key = "poster-wall-header") {
+                SectionHeader(title = libraryPosterWallSectionTitle().resolve())
+            }
+            for ((sectionIndex, entry) in posterRows.withIndex()) {
+                val (sectionTitle, rows) = entry
+                if (sectionTitle != null && sectionTitle.fallback.isNotBlank()) {
+                    item(key = "poster-section-$sectionIndex") {
+                        Text(
+                            text = sectionTitle.resolve(),
+                            style = TvTypography.body,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(bottom = 10.dp),
+                        )
+                    }
+                }
+                items(
+                    items = rows,
+                    key = { row -> "poster-$sectionIndex-${row.first().id}" },
+                ) { row ->
+                    LibraryPosterRow(
+                        row = row,
+                        onNavigateToDetail = onNavigateToDetail,
+                        modifier = Modifier.padding(bottom = 18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryPosterRow(
+    row: List<Anime>,
+    onNavigateToDetail: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    focusedAnimeId: String? = null,
+    focusedModifier: Modifier = Modifier,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        row.forEach { anime ->
+            AnimePosterCard(
+                anime = anime,
+                width = 170.dp,
+                height = 254.dp,
+                onClick = { onNavigateToDetail(anime.id) },
+                modifier = if (anime.id == focusedAnimeId) focusedModifier else Modifier,
+            )
         }
     }
 }

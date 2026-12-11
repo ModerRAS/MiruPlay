@@ -89,6 +89,8 @@ inline void clear(Buffer buffer, const Rect& requested) {
     }
 }
 
+enum class PixelOrder { Rgba, Bgra };
+
 struct Image {
     int width = 0;
     int height = 0;
@@ -103,7 +105,7 @@ inline Rect bounds(const Image& image, int width, int height) {
     return rect_from_xywh(image.x, image.y, image.width, image.height, width, height);
 }
 
-inline void blend(Buffer buffer, const Image& image) {
+inline void blend(Buffer buffer, const Image& image, PixelOrder order = PixelOrder::Rgba) {
     if (!valid(buffer) || image.bitmap == nullptr || image.stride < image.width) return;
     const int color_alpha = 255 - static_cast<int>(image.color & 0xffU);
     if (color_alpha <= 0) return;
@@ -121,15 +123,27 @@ inline void blend(Buffer buffer, const Image& image) {
             if (coverage == 0) continue;
             const int source_alpha = (color_alpha * coverage + 127) / 255;
             auto* target = target_row + static_cast<size_t>(x) * kBytesPerPixel;
-            target[0] = static_cast<uint8_t>(
-                (source_r * source_alpha + target[0] * (255 - source_alpha) + 127) / 255);
-            target[1] = static_cast<uint8_t>(
-                (source_g * source_alpha + target[1] * (255 - source_alpha) + 127) / 255);
-            target[2] = static_cast<uint8_t>(
-                (source_b * source_alpha + target[2] * (255 - source_alpha) + 127) / 255);
-            target[3] = static_cast<uint8_t>(std::min(
+            const int stored_r = order == PixelOrder::Bgra ? target[2] : target[0];
+            const int stored_g = target[1];
+            const int stored_b = order == PixelOrder::Bgra ? target[0] : target[2];
+            const int stored_a = target[3];
+            const int blended_r = (source_r * source_alpha + stored_r * (255 - source_alpha) + 127) / 255;
+            const int blended_g = (source_g * source_alpha + stored_g * (255 - source_alpha) + 127) / 255;
+            const int blended_b = (source_b * source_alpha + stored_b * (255 - source_alpha) + 127) / 255;
+            const int blended_a = std::min(
                 255,
-                source_alpha + (target[3] * (255 - source_alpha) + 127) / 255));
+                source_alpha + (stored_a * (255 - source_alpha) + 127) / 255);
+            if (order == PixelOrder::Bgra) {
+                target[0] = static_cast<uint8_t>(blended_b);
+                target[1] = static_cast<uint8_t>(blended_g);
+                target[2] = static_cast<uint8_t>(blended_r);
+                target[3] = static_cast<uint8_t>(blended_a);
+            } else {
+                target[0] = static_cast<uint8_t>(blended_r);
+                target[1] = static_cast<uint8_t>(blended_g);
+                target[2] = static_cast<uint8_t>(blended_b);
+                target[3] = static_cast<uint8_t>(blended_a);
+            }
         }
     }
 }

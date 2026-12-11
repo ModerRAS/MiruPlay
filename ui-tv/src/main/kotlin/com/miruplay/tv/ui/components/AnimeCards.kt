@@ -27,8 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -69,7 +69,10 @@ fun AnimePosterCard(
         modifier = modifier
             .width(width)
             .height(height)
-            .scale(scale)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(8.dp))
             .background(CardBg)
             .border(
@@ -87,6 +90,7 @@ fun AnimePosterCard(
             contentDescription = anime.displayTitle(),
             localPath = anime.posterLocalPath,
             contentScale = ContentScale.Crop,
+            maxDecodedEdge = PosterDecodedImageEdge,
             modifier = Modifier.fillMaxSize(),
             placeholder = imagePlaceholder,
         )
@@ -165,7 +169,10 @@ fun FeatureAnimeCard(
         modifier = modifier
             .width(560.dp)
             .height(300.dp)
-            .scale(scale)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(8.dp))
             .background(CardBg)
             .border(
@@ -211,6 +218,7 @@ fun FeatureAnimeCard(
                     .height(170.dp)
                     .clip(RoundedCornerShape(8.dp)),
                 contentScale = ContentScale.Crop,
+                maxDecodedEdge = PosterDecodedImageEdge,
                 placeholder = posterPlaceholder,
             )
             Spacer(Modifier.width(18.dp))

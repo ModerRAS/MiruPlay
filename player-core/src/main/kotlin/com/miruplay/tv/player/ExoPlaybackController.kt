@@ -1835,6 +1835,7 @@ class ExoPlaybackController @Inject constructor(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
+            created.bringToFront()
         }
         ijkSubtitleOverlay = overlay
         MiruLog.i(

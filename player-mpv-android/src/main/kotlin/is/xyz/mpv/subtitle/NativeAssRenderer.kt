@@ -52,8 +52,19 @@ class NativeAssRenderer private constructor(
 
     companion object {
         const val RENDER_ERROR = -1
+        const val RENDER_UNSUPPORTED_SURFACE = -2
         const val RENDER_UNCHANGED = 0
         const val RENDER_UPDATED = 1
+        const val CLEAR_OPAQUE = -1
+        const val CLEAR_FAILED = 0
+        const val CLEAR_OK = 1
+
+        fun clearTransparentSurface(surface: Surface, width: Int, height: Int): Int {
+            if (width <= 0 || height <= 0 || !isAvailable()) return CLEAR_FAILED
+            return runCatching {
+                JniNativeAssCalls.clearTransparent(surface, width, height)
+            }.getOrDefault(CLEAR_FAILED)
+        }
 
         fun isAvailable(): Boolean = JniNativeAssCalls.isAvailable()
 
@@ -147,6 +158,9 @@ private object JniNativeAssCalls : NativeAssCalls {
 
     override fun release(handle: Long) = nativeRelease(handle)
 
+    fun clearTransparent(surface: Surface, width: Int, height: Int): Int =
+        nativeClearTransparent(surface, width, height)
+
     private external fun nativeIsAvailable(): Boolean
 
     private external fun nativeCreate(
@@ -170,6 +184,8 @@ private object JniNativeAssCalls : NativeAssCalls {
     ): Int
 
     private external fun nativeClearSurface(handle: Long, surface: Surface, width: Int, height: Int): Boolean
+
+    private external fun nativeClearTransparent(surface: Surface, width: Int, height: Int): Int
 
     private external fun nativeRelease(handle: Long)
 }

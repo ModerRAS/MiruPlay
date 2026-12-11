@@ -1,0 +1,41 @@
+# 需求文档
+
+## 介绍
+
+三种播放引擎的字幕都不显示，播放菜单在遥控器移动时明显卡顿。字幕层要画在视频平面之上，播放界面不要因为进度时钟整页重绘。
+
+## 需求
+
+### 需求 1 - 字幕压过视频
+
+**用户故事：** 作为看电视的人，我希望外挂或内嵌 ASS 字幕出现在画面上，而不是被视频平面盖住。
+
+#### 验收标准
+
+1. While libass 可用，when Exo 或 IJK 创建字幕 Surface，the MiruPlay shall 把这块半透明 Surface 放在窗口之上，使字形压过硬件视频平面。
+2. While 这块 Surface 的缓冲是不透明格式，when 清屏发现无法得到透明缓冲，the MiruPlay shall 把字幕层降回 media overlay，避免一块黑层盖住画面。
+3. When 字幕 Surface 的宽高没有变化，the MiruPlay shall 不清整块缓冲。
+4. When 窗口缓冲是 RGBA 或 BGRA，the MiruPlay shall 按对应通道混合字幕；连续三次格式不可用后停止再锁这块 Surface。
+5. When 使用内嵌 mpv，the MiruPlay shall 打开字幕显示，并把字幕混进送显帧。
+
+### 需求 2 - 播放菜单不跟进度一起重绘
+
+**用户故事：** 作为用遥控器操作播放菜单的人，我希望画面、速度、字幕和音轨菜单在移动焦点时保持顺畅。
+
+#### 验收标准
+
+1. While 播放控制条可见，when 播放进度每 500 毫秒更新，the MiruPlay shall 只重绘时间轴，不重绘画面、速度、字幕和音轨菜单。
+2. When 焦点在播放按钮上变化，the MiruPlay shall 用绘制缩放，不因此重新布局。
+3. While 控制条已经可见，when 用户再次按键只是重置自动隐藏，the MiruPlay shall 不因此重绘整个播放页。
+4. While 控制条可见，when 轨道列表没有变化，the MiruPlay shall 至少间隔 2 秒才重新读取轨道。
+
+### 需求 3 - 主界面海报墙和剧集列表
+
+**用户故事：** 作为在主界面选番的人，我希望番剧列表和每部作品的剧集列表移动焦点时保持顺畅。
+
+#### 验收标准
+
+1. When 资料库里的番剧数量超过一屏，the MiruPlay shall 只组合当前视口附近的海报，而不是一次排完所有海报。
+2. When 焦点在海报或剧集行上移动，the MiruPlay shall 不因此重新测量整页。
+3. While 资料库正在扫描，when 扫描进度更新，the MiruPlay shall 只刷新进度条，不重组已经显示的海报墙。
+4. When 打开一部作品，the MiruPlay shall 只组合视口内的剧集行。

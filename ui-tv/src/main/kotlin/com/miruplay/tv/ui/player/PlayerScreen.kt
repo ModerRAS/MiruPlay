@@ -76,7 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -220,6 +220,7 @@ internal fun installLibassSubtitleOverlay(view: PlayerView): LibassSubtitleSurfa
                 ViewGroup.LayoutParams.MATCH_PARENT,
             ),
         )
+        overlay.bringToFront()
     }
 }
 
@@ -296,10 +297,7 @@ private fun PlayerScreenContent(
     val pendingNextEpisode by viewModel.pendingNextEpisode.collectAsStateWithLifecycle()
     val canPlayPreviousEpisode by viewModel.canPlayPreviousEpisode.collectAsStateWithLifecycle()
     val canPlayNextEpisode by viewModel.canPlayNextEpisode.collectAsStateWithLifecycle()
-    val currentPosition by viewModel.currentPosition.collectAsStateWithLifecycle()
-    val duration by viewModel.duration.collectAsStateWithLifecycle()
     val controlsVisible by viewModel.controlsVisible.collectAsStateWithLifecycle()
-    val controlsInteractionToken by viewModel.controlsInteractionToken.collectAsStateWithLifecycle()
     val availableSubtitles by viewModel.availableSubtitles.collectAsStateWithLifecycle()
     val availableAudioTracks by viewModel.availableAudioTracks.collectAsStateWithLifecycle()
     val selectedSubtitleTrackIndex by viewModel.selectedSubtitleTrackIndex.collectAsStateWithLifecycle()
@@ -356,11 +354,6 @@ private fun PlayerScreenContent(
     var lastStandardDebugCaptureAttempt by remember(playbackSource) {
         mutableStateOf<StandardDebugCaptureAttempt?>(null)
     }
-    val shouldCaptureStandardDebugFrame = shouldScheduleStandardDebugCapture(
-        pendingLabel = viewModel.pendingGlFrameCaptureLabel(),
-        playbackState = playbackState,
-        currentPosition = currentPosition,
-    )
     val navigateBack = remember(onNavigateBack, screenOwnerToken) {
         {
             viewModel.saveCurrentProgressAndNavigate(screenOwnerToken, onNavigateBack)
@@ -462,50 +455,20 @@ private fun PlayerScreenContent(
         }
     }
 
-    LaunchedEffect(controlsVisible, controlsInteractionToken, playbackState, openMenu) {
-        if (controlsVisible || openMenu != null) {
-            exitConfirmationStartedAt = 0L
-        }
-        if (controlsVisible && openMenu == null && playbackState is PlaybackState.Playing) {
-            delay(4200)
-            viewModel.hideControls()
-        }
-    }
+    PlayerControlsAutoHide(
+        viewModel = viewModel,
+        playbackState = playbackState,
+        openMenu = openMenu,
+        onInteraction = { exitConfirmationStartedAt = 0L },
+    )
 
-    LaunchedEffect(
-        playbackState,
-        currentPosition,
-        playerViewRef,
-    ) {
-        val pendingLabel = viewModel.pendingGlFrameCaptureLabel() ?: return@LaunchedEffect
-        if (!shouldCaptureStandardDebugFrame) {
-            return@LaunchedEffect
-        }
-        val host = playerViewRef ?: return@LaunchedEffect
-        val previousAttempt = lastStandardDebugCaptureAttempt
-        if (
-            previousAttempt?.label == pendingLabel &&
-            currentPosition - previousAttempt.positionMs < STANDARD_DEBUG_CAPTURE_RETRY_INTERVAL_MS
-        ) {
-            return@LaunchedEffect
-        }
-        lastStandardDebugCaptureAttempt = StandardDebugCaptureAttempt(
-            label = pendingLabel,
-            positionMs = currentPosition,
-        )
-        Log.i(
-            "PlayerScreen",
-            "Scheduling PlayerView debug capture label=$pendingLabel positionMs=$currentPosition host=${host.javaClass.simpleName}",
-        )
-        delay(250)
-        if (viewModel.pendingGlFrameCaptureLabel() == pendingLabel) {
-            host.post {
-                host.captureCurrentFrame(pendingLabel) { capturedLabel ->
-                    viewModel.clearPendingGlFrameCaptureLabel(capturedLabel)
-                }
-            }
-        }
-    }
+    StandardDebugFrameCapture(
+        viewModel = viewModel,
+        playbackState = playbackState,
+        playerViewRef = playerViewRef,
+        lastAttempt = lastStandardDebugCaptureAttempt,
+        onAttempt = { lastStandardDebugCaptureAttempt = it },
+    )
 
     DisposableEffect(view, keepScreenOn) {
         val window = view.context.findActivity()?.window
@@ -698,8 +661,7 @@ private fun PlayerScreenContent(
                 title = displayTitle.resolve().ifBlank { currentPlaybackSource.mediaSourceId },
                 sourceLabel = displaySubtitle.ifBlank { currentPlaybackSource.mediaSourceId },
                 playbackState = playbackState,
-                currentPosition = currentPosition,
-                duration = duration,
+                viewModel = viewModel,
                 subtitles = availableSubtitles,
                 audioTracks = availableAudioTracks,
                 selectedSubtitleTrackIndex = selectedSubtitleTrackIndex,
@@ -791,15 +753,14 @@ private fun PlayerScreenContent(
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
-            PlayerInfoPanel(
+            LivePlayerInfoPanel(
+                viewModel = viewModel,
                 tab = infoTab,
                 onTabChange = { infoTab = it },
                 title = displayTitle.resolve().ifBlank { currentPlaybackSource.mediaSourceId },
                 sourceLabel = displaySubtitle.ifBlank { currentPlaybackSource.mediaSourceId },
                 source = currentPlaybackSource,
                 playbackState = playbackState,
-                currentPosition = currentPosition,
-                duration = duration,
                 playbackSpeed = playbackSpeed,
                 signal = currentVideoSignalDescriptor,
                 requestedBackend = currentRequestedBackend,
@@ -900,8 +861,7 @@ private fun PlayerChrome(
     title: String,
     sourceLabel: String,
     playbackState: PlaybackState,
-    currentPosition: Long,
-    duration: Long,
+    viewModel: PlayerViewModel,
     subtitles: List<SubtitleTrack>,
     audioTracks: List<AudioTrack>,
     selectedSubtitleTrackIndex: Int?,
@@ -993,9 +953,8 @@ private fun PlayerChrome(
             )
         }
 
-        PlayerBottomBar(
-            currentPosition = currentPosition,
-            duration = duration,
+        LivePlayerBottomBar(
+            viewModel = viewModel,
             subtitles = subtitles,
             audioTracks = audioTracks,
             selectedSubtitleTrackIndex = selectedSubtitleTrackIndex,
@@ -1127,6 +1086,165 @@ private fun TransportControls(
         )
     }
 }
+
+@Composable
+private fun LivePlayerBottomBar(
+    viewModel: PlayerViewModel,
+    subtitles: List<SubtitleTrack>,
+    audioTracks: List<AudioTrack>,
+    selectedSubtitleTrackIndex: Int?,
+    selectedAudioTrackIndex: Int?,
+    playbackSpeed: Float,
+    signalFormatLabel: UiText?,
+    openMenu: PlayerMenu?,
+    timelineFocusRequester: FocusRequester,
+    transportFocusRequester: FocusRequester,
+    pictureFocusRequester: FocusRequester,
+    speedFocusRequester: FocusRequester,
+    subtitlesFocusRequester: FocusRequester,
+    audioFocusRequester: FocusRequester,
+    commentsFocusRequester: FocusRequester,
+    onSkipBackward: () -> Unit,
+    onSkipForward: () -> Unit,
+    onComments: () -> Unit,
+    onOpenMenu: (PlayerMenu) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val currentPosition by viewModel.currentPosition.collectAsStateWithLifecycle()
+    val duration by viewModel.duration.collectAsStateWithLifecycle()
+    PlayerBottomBar(
+        currentPosition = currentPosition,
+        duration = duration,
+        subtitles = subtitles,
+        audioTracks = audioTracks,
+        selectedSubtitleTrackIndex = selectedSubtitleTrackIndex,
+        selectedAudioTrackIndex = selectedAudioTrackIndex,
+        playbackSpeed = playbackSpeed,
+        signalFormatLabel = signalFormatLabel,
+        openMenu = openMenu,
+        timelineFocusRequester = timelineFocusRequester,
+        transportFocusRequester = transportFocusRequester,
+        pictureFocusRequester = pictureFocusRequester,
+        speedFocusRequester = speedFocusRequester,
+        subtitlesFocusRequester = subtitlesFocusRequester,
+        audioFocusRequester = audioFocusRequester,
+        commentsFocusRequester = commentsFocusRequester,
+        onSkipBackward = onSkipBackward,
+        onSkipForward = onSkipForward,
+        onComments = onComments,
+        onOpenMenu = onOpenMenu,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun LivePlayerInfoPanel(
+    viewModel: PlayerViewModel,
+    tab: PlayerInfoTab,
+    onTabChange: (PlayerInfoTab) -> Unit,
+    title: String,
+    sourceLabel: String,
+    source: PlaybackSource,
+    playbackState: PlaybackState,
+    playbackSpeed: Float,
+    signal: VideoSignalDescriptor?,
+    requestedBackend: PlaybackRenderBackend,
+    activeBackend: PlaybackRenderBackend,
+    fallbackReason: String?,
+    subtitles: List<SubtitleTrack>,
+    audioTracks: List<AudioTrack>,
+    selectedSubtitleTrackIndex: Int?,
+    selectedAudioTrackIndex: Int?,
+) {
+    val currentPosition by viewModel.currentPosition.collectAsStateWithLifecycle()
+    val duration by viewModel.duration.collectAsStateWithLifecycle()
+    PlayerInfoPanel(
+        tab = tab,
+        onTabChange = onTabChange,
+        title = title,
+        sourceLabel = sourceLabel,
+        source = source,
+        playbackState = playbackState,
+        currentPosition = currentPosition,
+        duration = duration,
+        playbackSpeed = playbackSpeed,
+        signal = signal,
+        requestedBackend = requestedBackend,
+        activeBackend = activeBackend,
+        fallbackReason = fallbackReason,
+        subtitles = subtitles,
+        audioTracks = audioTracks,
+        selectedSubtitleTrackIndex = selectedSubtitleTrackIndex,
+        selectedAudioTrackIndex = selectedAudioTrackIndex,
+    )
+}
+
+@Composable
+private fun PlayerControlsAutoHide(
+    viewModel: PlayerViewModel,
+    playbackState: PlaybackState,
+    openMenu: PlayerMenu?,
+    onInteraction: () -> Unit,
+) {
+    val controlsVisible by viewModel.controlsVisible.collectAsStateWithLifecycle()
+    val controlsInteractionToken by viewModel.controlsInteractionToken.collectAsStateWithLifecycle()
+    LaunchedEffect(controlsVisible, controlsInteractionToken, playbackState, openMenu) {
+        if (controlsVisible || openMenu != null) {
+            onInteraction()
+        }
+        if (controlsVisible && openMenu == null && playbackState is PlaybackState.Playing) {
+            delay(4200)
+            viewModel.hideControls()
+        }
+    }
+}
+
+@Composable
+private fun StandardDebugFrameCapture(
+    viewModel: PlayerViewModel,
+    playbackState: PlaybackState,
+    playerViewRef: PlayerView?,
+    lastAttempt: StandardDebugCaptureAttempt?,
+    onAttempt: (StandardDebugCaptureAttempt) -> Unit,
+) {
+    val currentPosition by viewModel.currentPosition.collectAsStateWithLifecycle()
+    val shouldCapture = shouldScheduleStandardDebugCapture(
+        pendingLabel = viewModel.pendingGlFrameCaptureLabel(),
+        playbackState = playbackState,
+        currentPosition = currentPosition,
+    )
+    LaunchedEffect(playbackState, currentPosition, playerViewRef, shouldCapture) {
+        val pendingLabel = viewModel.pendingGlFrameCaptureLabel() ?: return@LaunchedEffect
+        if (!shouldCapture) return@LaunchedEffect
+        val host = playerViewRef ?: return@LaunchedEffect
+        if (
+            lastAttempt?.label == pendingLabel &&
+            currentPosition - lastAttempt.positionMs < STANDARD_DEBUG_CAPTURE_RETRY_INTERVAL_MS
+        ) {
+            return@LaunchedEffect
+        }
+        onAttempt(StandardDebugCaptureAttempt(label = pendingLabel, positionMs = currentPosition))
+        Log.i(
+            "PlayerScreen",
+            "Scheduling PlayerView debug capture label=$pendingLabel positionMs=$currentPosition host=${host.javaClass.simpleName}",
+        )
+        delay(250)
+        if (viewModel.pendingGlFrameCaptureLabel() == pendingLabel) {
+            host.post {
+                host.captureCurrentFrame(pendingLabel) { capturedLabel ->
+                    viewModel.clearPendingGlFrameCaptureLabel(capturedLabel)
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.playerFocusScale(focused: Boolean, focusedScale: Float): Modifier =
+    graphicsLayer {
+        val scale = if (focused) focusedScale else 1f
+        scaleX = scale
+        scaleY = scale
+    }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1344,7 +1462,7 @@ private fun PlayerIconButton(
 
     Box(
         modifier = modifier
-            .scale(if (isFocused) 1.08f else 1f)
+            .playerFocusScale(isFocused, 1.08f)
             .size(size)
             .clip(CircleShape)
             .background(background)
@@ -1431,7 +1549,7 @@ private fun PlayerActionChip(
         enabled = enabled,
         interactionSource = interactionSource,
         modifier = modifier
-            .scale(if (isFocused) 1.04f else 1f)
+            .playerFocusScale(isFocused, 1.04f)
             .height(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .onPreviewKeyEvent { event ->
@@ -1856,7 +1974,7 @@ internal fun PlayerOptionButton(
         enabled = enabled,
         interactionSource = interactionSource,
         modifier = modifier
-            .scale(if (isFocused) 1.04f else 1f)
+            .playerFocusScale(isFocused, 1.04f)
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .onPreviewKeyEvent { event ->

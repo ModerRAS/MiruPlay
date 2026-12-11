@@ -32,6 +32,7 @@ class LibassSubtitleSession internal constructor(
     private var rebuildPending = false
     private var active = false
     private var closed = false
+    private var surfacePresentable = true
 
     /** Optional per-video-frame hook (playback health accounting). Null by default: zero cost. */
     var videoFrameHook: ((presentationTimeUs: Long) -> Unit)? = null
@@ -115,6 +116,7 @@ class LibassSubtitleSession internal constructor(
         events.clear()
         latestFrame = null
         active = false
+        surfacePresentable = true
         generation += 1L
         generation
     }
@@ -199,6 +201,7 @@ class LibassSubtitleSession internal constructor(
         // flicker + 50-80ms SurfaceFlinger stalls). SurfaceLibassRenderTarget is a data
         // class so same surface+size binds are no-ops.
         if (target == newTarget) return@synchronized
+        surfacePresentable = true
         target?.clear(renderer)
         target = newTarget
         scheduleRenderLocked()
@@ -349,7 +352,9 @@ class LibassSubtitleSession internal constructor(
     )
 
     private fun scheduleRenderLocked() {
-        if (renderQueued || latestFrame == null || renderer == null || target == null || !active || closed) return
+        if (!surfacePresentable || renderQueued || latestFrame == null || renderer == null || target == null || !active || closed) {
+            return
+        }
         renderQueued = true
         renderDispatcher.dispatch(::drainLatestFrame)
     }
@@ -373,6 +378,10 @@ class LibassSubtitleSession internal constructor(
 
         synchronized(lock) {
             renderQueued = false
+            if (renderResult == NativeAssRenderer.RENDER_UNSUPPORTED_SURFACE) {
+                surfacePresentable = false
+                return
+            }
             scheduleRenderLocked()
         }
     }
@@ -459,7 +468,11 @@ private data class SurfaceLibassRenderTarget(
         renderer.render(surface, frame, width, height)
 
     override fun clear(renderer: LibassRendererHandle?) {
-        renderer?.clearSurface(surface, width, height)
+        if (renderer != null) {
+            renderer.clearSurface(surface, width, height)
+        } else {
+            NativeAssRenderer.clearTransparentSurface(surface, width, height)
+        }
     }
 }
 

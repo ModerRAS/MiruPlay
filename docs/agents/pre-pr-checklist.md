@@ -405,6 +405,26 @@ New findings（section 1 候选 failure class）：
 - **超大 Composable 追加捕获值 → D8 VerifyError（构建/单测全绿，真机进页面即崩）**：往 5.6k 行的 `AddSourceScreen` 主组合 lambda 里再加几个 `collectAsStateWithLifecycle` State/草稿后，debug（debuggable + R8 不优化）DEX 校验在进入设置页时报 `java.lang.VerifyError: Verifier rejected class ...AddSourceScreenKt$AddSourceScreen$12$1`；把新状态收进独立子组合（`ScheduleSourcePanel` 自行 collect/持有草稿）后恢复。检查：改超大型 Compose 函数时数一下主 lambda 新增捕获值，状态与 UI 尽量下沉到子 composable，并真机实际打开该页面。
 - **上游 airDate 与 weekday 自相矛盾**：时间表服务实测返回的 `airDate` 与 `weekday` 不一致（如 airDate 是周一而 weekday=周五），按 airDate 做时区锚定会把周五的番显示成周一；契约以 weekday+time 为权威，客户端换算只信这两个字段，单测 `inconsistent airDate does not override the weekday` 固化。
 
+### 字幕图层与播放菜单重绘
+
+Own checks：
+
+- 单测 `SubtitleSurfaceLayerTest`：有 libass 时字幕 Surface 在窗口之上；清屏发现不透明缓冲时降回 media overlay；同一尺寸只清一次
+- 单测 `EmbeddedMpvSessionOptionsTest`：内嵌 mpv 打开 `sub-visibility=yes` 与 `blend-subtitles=yes`，字幕画进送显帧而不是单独 OSD 层
+- 宿主测试 `miruplay_ass_compositor_test`：BGRA 窗把红色写在红色通道，既有透明清除 / 脏矩形用例仍过
+- 播放菜单：进度只在时间轴子组合里 collect，画面/速度/字幕/音轨菜单不跟着 500ms 进度重绘；焦点缩放走 graphicsLayer，不触发布局
+- 主界面海报墙和每部作品的剧集列表只组合视口内的行；海报解码边长不超过 640；扫描进度不再带动整份海报墙重组
+
+Cross-checks：
+
+- Exo / IJK 仍共用 `LibassSubtitleSurfaceView`；没有 libass 时不把空 Surface 抬到窗口上
+- 进度轮询仍更新时间轴；轨道列表在控制条出现时立即刷新，之后每 2 秒一次
+- Media3 `SubtitleView` 仍保留，给不走 libass 的文本/位图字幕
+
+Not device-verified：
+
+- HK1 上三种引擎的字幕是否真正压过视频平面，以及菜单焦点是否不再卡顿。本环境没有盒子，也没有可播放的片源。
+
 #### 2026-11-22 补丁：时间表新 API 的 nullable time / timeKnown / disputed（修复误报「网络不可用」）
 
 - 现象：线上 2.19.0 打开时间表，OkHttp 实际收到 HTTP 200（69645-byte body），UI 却显示「网络不可用，正在显示上次缓存的数据」，数据停留在上次缓存。

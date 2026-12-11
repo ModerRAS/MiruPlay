@@ -22,10 +22,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -42,8 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -216,11 +214,8 @@ private fun DetailContent(
     val backdropUrl = anime.fanartUrl ?: anime.posterUrl
     val backdropLocalPath = if (anime.fanartUrl.isNullOrBlank()) anime.posterLocalPath else null
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-    ) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "detail-header") {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -367,20 +362,29 @@ private fun DetailContent(
 
         Text(text = detailEpisodeSectionTitle().resolve(), style = TvTypography.subtitle, color = TextPrimary)
         Spacer(Modifier.height(12.dp))
-        episodes.forEach { (episode, progress) ->
+        }
+        items(
+            items = episodes,
+            key = { (episode, _) -> episode.id },
+        ) { (episode, progress) ->
             EpisodeListItem(
                 episode = episode,
                 progress = episode.progressFraction(progress),
                 progressText = episode.progressLabel(progress).resolve(),
                 isWatched = episode.isCompleted(progress),
-                onPlay = { onPlayEpisode(episode) }
+                onPlay = { onPlayEpisode(episode) },
             )
         }
         if (extras.isNotEmpty()) {
-            Spacer(Modifier.height(28.dp))
-            Text(text = "特典", style = TvTypography.subtitle, color = TextPrimary)
-            Spacer(Modifier.height(12.dp))
-            extras.forEach { (extra, progress) ->
+            item(key = "extras-header") {
+                Spacer(Modifier.height(28.dp))
+                Text(text = "特典", style = TvTypography.subtitle, color = TextPrimary)
+                Spacer(Modifier.height(12.dp))
+            }
+            items(
+                items = extras,
+                key = { (extra, _) -> "extra-${extra.id}" },
+            ) { (extra, progress) ->
                 EpisodeListItem(
                     episode = extra,
                     progress = extra.progressFraction(progress),
@@ -391,7 +395,9 @@ private fun DetailContent(
                 )
             }
         }
-        Spacer(Modifier.height(28.dp))
+        item(key = "detail-bottom") {
+            Spacer(Modifier.height(28.dp))
+        }
     }
 }
 
@@ -748,7 +754,10 @@ private fun EpisodeListItem(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
-            .scale(scale)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(8.dp))
             .background(if (isFocused) AccentBlue.copy(alpha = 0.68f) else CardBg)
             .border(
