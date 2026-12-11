@@ -13,6 +13,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import com.miruplay.tv.mediasource.WebDavHttpStatusException
 import com.miruplay.tv.mediasource.WebDavLease
+import com.miruplay.tv.mediasource.WebDavRequestLane
 import com.miruplay.tv.mediasource.WebDavRequest
 import com.miruplay.tv.mediasource.WebDavRequestCoordinator
 import com.miruplay.tv.mediasource.WebDavRequestKind
@@ -251,6 +252,9 @@ internal class GatedPlaybackDataSource(
                 WebDavRequestKind.PLAYBACK
             },
             streaming = true,
+            // Playback holds this connection for the whole episode; keep it out of the
+            // queue that serves PROPFIND/artwork so one episode cannot stall the next one.
+            lane = WebDavRequestLane.PLAYBACK,
         )
         return WebDavRequestCoordinator.execute(request) {
             openWebDav(resolved)

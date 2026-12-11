@@ -201,6 +201,7 @@ class ExoPlaybackController @Inject constructor(
             return
         }
         refreshRuntimeConfig(null)
+        releaseSupersededPlayback()
         if (
             _activeRenderBackend.value == PlaybackRenderBackend.EXPERIMENTAL_MPV_ANDROID &&
             !httpConfig.isWebDav(source.uri)
@@ -1464,6 +1465,26 @@ class ExoPlaybackController @Inject constructor(
                     ),
                 )
             }
+        }
+    }
+
+    /**
+     * Releases whatever the previous episode left attached before the probe phase runs.
+     * The old player keeps a WebDAV streaming connection open; while it lives, every other
+     * request to the endpoint (the next episode's probe included) waits in the endpoint queue.
+     */
+    private suspend fun releaseSupersededPlayback() {
+        withContext(Dispatchers.Main) {
+            ijkView?.let { view ->
+                runCatching { view.currentPositionMs() }.getOrDefault(0L).takeIf { it > 0L }?.let {
+                    ijkPositionMs = it
+                }
+                runCatching { view.releasePlayer() }
+            }
+            runCatching { ijkAndroidIo?.close() }
+            ijkAndroidIo = null
+            embeddedMpvView?.releaseMpv()
+            standardPlayerOrNull()?.let(::preparePlayerForPlayback)
         }
     }
 

@@ -112,6 +112,66 @@ class WebDavRequestCoordinatorTest {
     }
 
     @Test
+    fun `playback lane stream does not block control lane requests`() {
+        WebDavRequestCoordinator.resetForTests()
+        val executor = Executors.newSingleThreadExecutor()
+        val controlStarted = CountDownLatch(1)
+        val playbackLease = WebDavRequestCoordinator.execute(
+            request(WebDavRequestKind.PLAYBACK, streaming = true, lane = WebDavRequestLane.PLAYBACK),
+        ) {
+            WebDavTransportResult("episode stream", 200)
+        }
+        try {
+            // The playback stream stays open (as it does for a whole episode); a PROPFIND on the
+            // same endpoint must still reach the transport instead of queueing behind it.
+            val control = executor.submit<WebDavLease<String>> {
+                WebDavRequestCoordinator.execute(request(WebDavRequestKind.PROPFIND)) {
+                    controlStarted.countDown()
+                    WebDavTransportResult("listing", 207)
+                }
+            }
+
+            assertTrue(controlStarted.await(1L, TimeUnit.SECONDS))
+            assertEquals("listing", control.get(1L, TimeUnit.SECONDS).value)
+        } finally {
+            playbackLease.close()
+            executor.shutdownNow()
+            WebDavRequestCoordinator.resetForTests()
+        }
+    }
+
+    @Test
+    fun `requests inside one lane still run one at a time`() {
+        WebDavRequestCoordinator.resetForTests()
+        val executor = Executors.newSingleThreadExecutor()
+        val secondStarted = CountDownLatch(1)
+        val playbackLease = WebDavRequestCoordinator.execute(
+            request(WebDavRequestKind.PLAYBACK, streaming = true, lane = WebDavRequestLane.PLAYBACK),
+        ) {
+            WebDavTransportResult("episode stream", 200)
+        }
+        try {
+            val second = executor.submit<WebDavLease<String>> {
+                WebDavRequestCoordinator.execute(
+                    request(WebDavRequestKind.RANGE, streaming = true, lane = WebDavRequestLane.PLAYBACK),
+                ) {
+                    secondStarted.countDown()
+                    WebDavTransportResult("range", 206)
+                }
+            }
+
+            assertTrue(!secondStarted.await(150L, TimeUnit.MILLISECONDS))
+            playbackLease.close()
+            assertTrue(secondStarted.await(1L, TimeUnit.SECONDS))
+            second.get(1L, TimeUnit.SECONDS).close()
+        } finally {
+            playbackLease.close()
+            executor.shutdownNow()
+            WebDavRequestCoordinator.resetForTests()
+        }
+    }
+
+    @Test
     fun `405 opens endpoint circuit and failed half open probe extends cooldown`() {
         val clock = AtomicLong(1_000L)
         val calls = AtomicInteger()
@@ -170,12 +230,17 @@ class WebDavRequestCoordinatorTest {
         }
     }
 
-    private fun request(kind: WebDavRequestKind, streaming: Boolean = false): WebDavRequest =
+    private fun request(
+        kind: WebDavRequestKind,
+        streaming: Boolean = false,
+        lane: WebDavRequestLane = WebDavRequestLane.CONTROL,
+    ): WebDavRequest =
         WebDavRequest(
             method = if (kind == WebDavRequestKind.PROPFIND) "PROPFIND" else "GET",
             url = "https://dav.example.test/library/${kind.name.lowercase()}",
             kind = kind,
             streaming = streaming,
+            lane = lane,
             deadlineEpochMillis = System.currentTimeMillis() + 5_000L,
         )
 }
