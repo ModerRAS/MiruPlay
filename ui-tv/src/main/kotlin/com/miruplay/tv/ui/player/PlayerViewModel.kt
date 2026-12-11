@@ -388,8 +388,10 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun showControls() {
+        val wasHidden = !_controlsVisible.value
         _controlsVisible.value = true
         _controlsInteractionToken.value += 1
+        if (wasHidden) refreshTracks()
     }
 
     fun hideControls() {
@@ -640,6 +642,7 @@ class PlayerViewModel @Inject constructor(
     private fun startPositionPolling() {
         positionPollJob?.cancel()
         positionPollJob = viewModelScope.launch {
+            var tick = 0
             while (true) {
                 pendingSeekPositionMs?.let {
                     _currentPosition.value = it
@@ -647,8 +650,14 @@ class PlayerViewModel @Inject constructor(
                     _currentPosition.value = playbackController.getCurrentPosition()
                 }
                 _duration.value = playbackController.getDuration()
-                refreshTracks()
-                delay(if (_controlsVisible.value) 500 else 5_000)
+                // Track lists rarely change. Rebuilding them on every clock tick
+                // kept the player menu recomposing while the remote was moving focus.
+                val controlsOpen = _controlsVisible.value
+                if (!controlsOpen || tick % TRACK_REFRESH_TICKS == 0) {
+                    refreshTracks()
+                }
+                tick++
+                delay(if (controlsOpen) POSITION_POLL_VISIBLE_MS else POSITION_POLL_HIDDEN_MS)
             }
         }
     }
@@ -883,6 +892,9 @@ class PlayerViewModel @Inject constructor(
 
     companion object {
         private const val COMMENTS_PAGE_SIZE = 50
+        private const val POSITION_POLL_VISIBLE_MS = 500L
+        private const val POSITION_POLL_HIDDEN_MS = 5_000L
+        private const val TRACK_REFRESH_TICKS = 4
     }
 }
 

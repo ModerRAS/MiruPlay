@@ -82,6 +82,17 @@ void returned_dirty_expansion_is_fully_redrawn() {
     assert_pixel(buffer, 5, 1, {0, 0, 255, 255});
 }
 
+void bgra_window_keeps_red_in_the_red_channel() {
+    std::vector<uint8_t> storage(4, 0);
+    compositor::Buffer buffer{storage.data(), 1, 1, 1};
+    const uint8_t coverage[] = {255};
+    compositor::blend(
+        buffer,
+        {1, 1, 1, coverage, 0xff000000U, 0, 0},
+        compositor::PixelOrder::Bgra);
+    assert_pixel(buffer, 0, 0, {0, 0, 255, 255});
+}
+
 void unchanged_frames_do_not_repost_or_create_opaque_backgrounds() {
     compositor::FrameState state;
     const compositor::Rect subtitle{2, 2, 4, 3};
@@ -126,6 +137,7 @@ void unchanged_frames_do_not_repost_or_create_opaque_backgrounds() {
 
 int main() {
     transparent_clear_and_blend_respect_stride();
+    bgra_window_keeps_red_in_the_red_channel();
     moving_and_disappearing_subtitles_clear_old_pixels();
     returned_dirty_expansion_is_fully_redrawn();
     unchanged_frames_do_not_repost_or_create_opaque_backgrounds();
