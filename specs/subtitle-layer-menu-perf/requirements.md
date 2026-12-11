@@ -2,7 +2,7 @@
 
 ## 介绍
 
-播放不能为了把字幕抬到视频平面之上而离开硬件视频平面。全屏 on-top 字幕层和 mpv 的 blend-subtitles 都会把帧率打到个位数。
+Exo 和 IJK 的播放不能为了把字幕抬到视频平面之上而离开硬件视频平面。全屏 on-top 字幕层会把这两个引擎的帧率打到个位数。
 
 ## 需求
 
@@ -16,7 +16,7 @@
 2. While 这块 Surface 的缓冲是不透明格式，when 清屏发现无法得到透明缓冲，the MiruPlay shall 不改 z-order。
 3. When 字幕 Surface 的宽高没有变化，the MiruPlay shall 不清整块缓冲。
 4. When 窗口缓冲是 RGBA 或 BGRA，the MiruPlay shall 按对应通道混合字幕；连续三次格式不可用后停止再锁这块 Surface。
-5. When 使用内嵌 mpv，the MiruPlay shall 不设置 `blend-subtitles`。
+5. When 使用 Exo 或 IJK 播放，the MiruPlay shall 不因为字幕层离开硬件视频平面。内嵌 mpv 不在这次改动里。
 
 ### 需求 2 - 播放菜单不跟进度一起重绘
 

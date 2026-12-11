@@ -404,14 +404,13 @@ New findings（section 1 候选 failure class）：
 
 - **超大 Composable 追加捕获值 → D8 VerifyError（构建/单测全绿，真机进页面即崩）**：往 5.6k 行的 `AddSourceScreen` 主组合 lambda 里再加几个 `collectAsStateWithLifecycle` State/草稿后，debug（debuggable + R8 不优化）DEX 校验在进入设置页时报 `java.lang.VerifyError: Verifier rejected class ...AddSourceScreenKt$AddSourceScreen$12$1`；把新状态收进独立子组合（`ScheduleSourcePanel` 自行 collect/持有草稿）后恢复。检查：改超大型 Compose 函数时数一下主 lambda 新增捕获值，状态与 UI 尽量下沉到子 composable，并真机实际打开该页面。
 - **上游 airDate 与 weekday 自相矛盾**：时间表服务实测返回的 `airDate` 与 `weekday` 不一致（如 airDate 是周一而 weekday=周五），按 airDate 做时区锚定会把周五的番显示成周一；契约以 weekday+time 为权威，客户端换算只信这两个字段，单测 `inconsistent airDate does not override the weekday` 固化。
-- **全屏半透明 Surface `setZOrderOnTop` → 播放个位数帧率**：字幕 Surface 盖住窗口后，SurfaceFlinger 不能再把视频留在硬件平面上，Amlogic 逐帧 GPU 合成，1080p/4K 掉到个位数 fps。`blend-subtitles=yes` 同样会关掉硬解直出。字幕层只能停在 `setZOrderMediaOverlay(true)`。
+- **全屏半透明 Surface `setZOrderOnTop` → Exo/IJK 个位数帧率**：Exo 和 IJK 共用的字幕 Surface 盖住窗口后，SurfaceFlinger 不能再把视频留在硬件平面上，Amlogic 逐帧 GPU 合成，1080p/4K 掉到个位数 fps。这两个引擎的字幕层只能停在 `setZOrderMediaOverlay(true)`。
 
 ### 字幕图层与播放菜单重绘
 
 Own checks：
 
-- 单测 `SubtitleSurfaceLayerTest`：字幕 Surface 停在 media overlay，不调用 `setZOrderOnTop`；同一尺寸只清一次
-- 单测 `EmbeddedMpvSessionOptionsTest`：内嵌 mpv 不设置 `blend-subtitles`
+- 单测 `SubtitleSurfaceLayerTest`：Exo/IJK 字幕 Surface 停在 media overlay，不调用 `setZOrderOnTop`；同一尺寸只清一次
 - 宿主测试 `miruplay_ass_compositor_test`：BGRA 窗把红色写在红色通道，既有透明清除 / 脏矩形用例仍过
 - 播放菜单：进度只在时间轴子组合里 collect，画面/速度/字幕/音轨菜单不跟着 500ms 进度重绘；焦点缩放走 graphicsLayer，不触发布局
 - 主界面海报墙和每部作品的剧集列表只组合视口内的行；海报解码边长不超过 640；扫描进度不再带动整份海报墙重组
@@ -424,7 +423,7 @@ Cross-checks：
 
 Not device-verified：
 
-- HK1 上撤回 on-top 字幕层和 `blend-subtitles` 之后，播放帧率是否回到硬解直出。本环境没有盒子。
+- HK1 上 Exo 和 IJK 撤回 on-top 字幕层之后，播放帧率是否回到硬解直出。本环境没有盒子。
 
 #### 2026-11-22 补丁：时间表新 API 的 nullable time / timeKnown / disputed（修复误报「网络不可用」）
 

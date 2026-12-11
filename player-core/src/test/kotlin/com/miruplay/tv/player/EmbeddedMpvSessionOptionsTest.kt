@@ -5,7 +5,6 @@ import com.miruplay.tv.model.ToneMappingCurvePreset
 import com.miruplay.tv.model.VideoRenderRuleKey
 import com.miruplay.tv.model.defaultToneMappingRuleSet
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,7 +61,8 @@ class EmbeddedMpvSessionOptionsTest {
         assertEquals(listOf("/tmp/test.glsl"), options.shaderPaths)
         assertEquals("1.25", options.extraOptions.getValue("speed"))
         assertEquals("no", options.extraOptions.getValue("sub-auto"))
-        assertFalse(options.extraOptions.containsKey("blend-subtitles"))
+        assertEquals("yes", options.extraOptions.getValue("sub-visibility"))
+        assertEquals("yes", options.extraOptions.getValue("blend-subtitles"))
     }
 
     @Test

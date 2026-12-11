@@ -12,7 +12,7 @@ Android TV 的硬件视频平面在应用窗口之上。`setZOrderMediaOverlay` 
 - 清屏只在尺寸变化时做一次。清屏结果不改变 z-order。
 - 合成器接受 `WINDOW_FORMAT_RGBA_8888` 和 AHARDWAREBUFFER BGRA（格式 5）。alpha 仍是直通，不改预乘。
 - 同一块 Surface 连续三次格式失败后，会话停止再排队渲染，直到绑定了不同的 surface 或尺寸，或开始下一段媒体。
-- 内嵌 mpv 不设置 `blend-subtitles`。这个选项会把每一帧字幕烧进画面，硬解直出被关掉，帧率同样会垮。
+- 这次只改 Exo 和 IJK 共用的字幕 Surface。内嵌 mpv 的选项不动。
 
 ## 播放菜单
 
