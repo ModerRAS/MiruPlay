@@ -1,5 +1,6 @@
 package com.miruplay.tv.mediasource
 
+import com.miruplay.tv.core.common.logging.MiruLog
 import java.io.Closeable
 import java.io.IOException
 import java.net.URI
@@ -25,11 +26,28 @@ enum class WebDavRequestKind {
     PLAYBACK,
 }
 
+/**
+ * Which pipeline a request belongs to. Playback keeps a streaming connection open for the whole
+ * episode, so it must never share a queue with metadata/artwork requests: one long stream would
+ * otherwise block every PROPFIND and stall the next episode's probe (observed: ~3 minutes).
+ */
+enum class WebDavRequestLane {
+    CONTROL,
+    PLAYBACK,
+}
+
+internal val WebDavRequestLane.workerName: String
+    get() = when (this) {
+        WebDavRequestLane.CONTROL -> "miruplay-webdav-consumer"
+        WebDavRequestLane.PLAYBACK -> "miruplay-webdav-playback"
+    }
+
 data class WebDavRequest(
     val method: String,
     val url: String,
     val kind: WebDavRequestKind,
     val streaming: Boolean = false,
+    val lane: WebDavRequestLane = WebDavRequestLane.CONTROL,
     val deadlineEpochMillis: Long = System.currentTimeMillis() + DEFAULT_DEADLINE_MILLIS,
 ) {
     internal val endpoint: String = normalizedWebDavEndpoint(url)
@@ -90,8 +108,9 @@ object WebDavRequestCoordinator {
         transport: () -> WebDavTransportResult<T>,
     ): WebDavLease<T> {
         registeredEndpoints += request.endpoint
-        return endpoints.computeIfAbsent(request.endpoint) { WebDavEndpointConsumer() }
-            .submit(request, transport)
+        return endpoints.computeIfAbsent(laneKey(request.endpoint, request.lane)) {
+            WebDavEndpointConsumer(workerName = request.lane.workerName)
+        }.submit(request, transport)
     }
 
     fun executeBytes(
@@ -115,6 +134,9 @@ object WebDavRequestCoordinator {
         }
     }
 
+    private fun laneKey(endpoint: String, lane: WebDavRequestLane): String =
+        "$endpoint|${lane.name}"
+
     internal fun resetForTests() {
         endpoints.values.forEach(WebDavEndpointConsumer::close)
         endpoints.clear()
@@ -124,6 +146,7 @@ object WebDavRequestCoordinator {
 }
 
 internal class WebDavEndpointConsumer(
+    private val workerName: String = WebDavRequestLane.CONTROL.workerName,
     private val queueCapacity: Int = 32,
     private val minimumIntervalMillis: Long = 150L,
     private val initialCooldownMillis: Long = 30_000L,
@@ -137,7 +160,7 @@ internal class WebDavEndpointConsumer(
     private var openUntil = 0L
     private var cooldownMillis = initialCooldownMillis
     private var lastRequestFinishedAt = 0L
-    private val worker = Thread({ consume() }, "miruplay-webdav-consumer").apply {
+    private val worker = Thread({ consume() }, workerName).apply {
         isDaemon = true
         start()
     }
@@ -148,6 +171,7 @@ internal class WebDavEndpointConsumer(
     ): WebDavLease<T> {
         check(!closed.get()) { "WebDAV consumer is closed" }
         circuitFailure(now())?.let { throw it }
+        val enqueuedAt = now()
         val work = TypedWork(request, transport)
         val remaining = request.deadlineEpochMillis - now()
         if (remaining <= 0L || !queue.offer(work, remaining, TimeUnit.MILLISECONDS)) {
@@ -157,7 +181,21 @@ internal class WebDavEndpointConsumer(
             work.completion.get(
                 (request.deadlineEpochMillis - now()).coerceAtLeast(1L),
                 TimeUnit.MILLISECONDS,
-            )
+            ).also {
+                val waitedMillis = now() - enqueuedAt
+                if (waitedMillis >= SLOW_QUEUE_WARN_MILLIS) {
+                    MiruLog.w(
+                        "WebDavQueue",
+                        "WebDAV request waited behind the endpoint queue",
+                        attributes = mapOf(
+                            "lane" to request.lane.name,
+                            "kind" to request.kind.name,
+                            "waited_ms" to waitedMillis.toString(),
+                            "endpoint" to request.endpoint,
+                        ),
+                    )
+                }
+            }
         } catch (error: InterruptedException) {
             work.cancel()
             Thread.currentThread().interrupt()
@@ -289,6 +327,7 @@ internal class WebDavEndpointConsumer(
 
     private companion object {
         private const val HTTP_METHOD_NOT_ALLOWED = 405
+        private const val SLOW_QUEUE_WARN_MILLIS = 2_000L
     }
 }
 
