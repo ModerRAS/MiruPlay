@@ -175,7 +175,15 @@ inline FramePlan plan_frame(
     const Rect dirty = unite(
         clamp_rect(state.content, width, height),
         clamp_rect(content, width, height));
-    return {!empty(dirty), false, dirty};
+    if (empty(dirty)) return {};
+    // Always repaint the whole transparent overlay, never a partial rect.
+    //
+    // ANativeWindow_lock with a partial damage rect makes the consumer preserve the
+    // pixels we did not touch, and a triple-buffered queue cannot do that without
+    // copying the previous frame into the new buffer. Measured on HK1 (1080p60):
+    // partial lock 14-36ms per commit, full lock 1ms, so commit p95 fell 45ms -> 20ms
+    // even though every post now memsets the whole surface.
+    return {true, false, full_rect(width, height)};
 }
 
 inline void commit_frame(FrameState* state, int width, int height, const Rect& content) {

@@ -10,6 +10,9 @@ target_compile_features(miruplay_libass PRIVATE cxx_std_17)
 target_compile_options(miruplay_libass PRIVATE
     -Wall
     -Wextra
+    # The ASS compositor is a per-pixel read-modify-write loop over a gralloc
+    # buffer; without an explicit level, debug variants leave it at -O0.
+    -O2
 )
 
 find_library(android-lib android REQUIRED)

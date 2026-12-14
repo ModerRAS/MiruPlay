@@ -474,10 +474,12 @@ Java_is_xyz_mpv_subtitle_JniNativeAssCalls_nativeRender(
 
     ANativeWindow_Buffer buffer {};
     ARect dirty {plan.dirty.left, plan.dirty.top, plan.dirty.right, plan.dirty.bottom};
+    const auto lock_begin = std::chrono::steady_clock::now();
     if (ANativeWindow_lock(window, &buffer, &dirty) != 0) {
         ANativeWindow_release(window);
         return -1;
     }
+    const auto lock_end = std::chrono::steady_clock::now();
     miruplay::ass_compositor::PixelOrder pixel_order = miruplay::ass_compositor::PixelOrder::Rgba;
     if (!usable_subtitle_buffer(buffer, frame_width, frame_height, &pixel_order)) {
         session->format_failures += 1;
@@ -508,6 +510,7 @@ Java_is_xyz_mpv_subtitle_JniNativeAssCalls_nativeRender(
     for (ASS_Image* image = images; image != nullptr; image = image->next) {
         miruplay::ass_compositor::blend(target, image_view(image), pixel_order);
     }
+    const auto blend_end = std::chrono::steady_clock::now();
     const int post_result = ANativeWindow_unlockAndPost(window);
     const auto commit_end = std::chrono::steady_clock::now();
     ANativeWindow_release(window);
@@ -523,17 +526,28 @@ Java_is_xyz_mpv_subtitle_JniNativeAssCalls_nativeRender(
                 last_slow_log_ms = now_ms;
                 const auto render_ms =
                     duration_cast<milliseconds>(render_end - render_begin).count();
+                const auto lock_ms =
+                    duration_cast<milliseconds>(lock_end - lock_begin).count();
+                const auto blend_ms =
+                    duration_cast<milliseconds>(blend_end - lock_end).count();
+                const auto post_ms =
+                    duration_cast<milliseconds>(commit_end - blend_end).count();
                 int image_count = 0;
                 for (ASS_Image* image = images; image != nullptr; image = image->next) {
                     ++image_count;
                 }
                 LOGW(
-                    "Slow ASS commit total=%lldms render=%lldms images=%d changed=%d "
-                    "frame=%dx%d",
+                    "Slow ASS commit total=%lldms render=%lldms lock=%lldms blend=%lldms "
+                    "post=%lldms images=%d changed=%d dirty=%dx%d frame=%dx%d",
                     static_cast<long long>(total_ms),
                     static_cast<long long>(render_ms),
+                    static_cast<long long>(lock_ms),
+                    static_cast<long long>(blend_ms),
+                    static_cast<long long>(post_ms),
                     image_count,
                     changed,
+                    plan.dirty.right - plan.dirty.left,
+                    plan.dirty.bottom - plan.dirty.top,
                     frame_width,
                     frame_height);
             }
