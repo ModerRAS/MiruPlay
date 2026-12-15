@@ -53,7 +53,8 @@ void moving_and_disappearing_subtitles_clear_old_pixels() {
     compositor::FrameState state{true, 10, 4, compositor::bounds(old_image, 10, 4)};
     const auto move = compositor::plan_frame(state, 1, 10, 4, compositor::bounds(new_image, 10, 4));
     assert(move.post && !move.configure_geometry);
-    assert(move.dirty.left == 1 && move.dirty.top == 1 && move.dirty.right == 8 && move.dirty.bottom == 2);
+    // Moves repaint the whole overlay: a partial lock costs a full-buffer copy.
+    assert(move.dirty.left == 0 && move.dirty.top == 0 && move.dirty.right == 10 && move.dirty.bottom == 4);
     compositor::clear(buffer, move.dirty);
     compositor::blend(buffer, new_image);
     compositor::commit_frame(&state, 10, 4, compositor::bounds(new_image, 10, 4));
@@ -61,7 +62,7 @@ void moving_and_disappearing_subtitles_clear_old_pixels() {
     assert_pixel(buffer, 6, 1, {0, 255, 0, 255});
 
     const auto disappear = compositor::plan_frame(state, 1, 10, 4, {});
-    assert(disappear.post && disappear.dirty.left == 6 && disappear.dirty.right == 8);
+    assert(disappear.post && disappear.dirty.left == 0 && disappear.dirty.right == 10);
     compositor::clear(buffer, disappear.dirty);
     compositor::commit_frame(&state, 10, 4, {});
     assert_pixel(buffer, 6, 1, {0, 0, 0, 0});
@@ -130,7 +131,7 @@ void unchanged_frames_do_not_repost_or_create_opaque_backgrounds() {
             plan.dirty.right == 16 && plan.dirty.bottom == 9 ? 1 : 0;
     }
     assert(changed_posts == 1000);
-    assert(changed_full_surface_posts == 0);
+    assert(changed_full_surface_posts == 1000);
 }
 
 }  // namespace

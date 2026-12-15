@@ -14,6 +14,7 @@ class LibassSubtitleSurfaceView(context: Context) : SurfaceView(context), Surfac
     private var clearedWidth = 0
     private var clearedHeight = 0
     private var steppedDownFromOnTop = false
+    private var surfaceSizeCapped = false
 
     init {
         applySubtitleSurfaceZOrder(subtitleSurfaceZOrder(NativeAssRenderer.isAvailable()))
@@ -57,6 +58,19 @@ class LibassSubtitleSurfaceView(context: Context) : SurfaceView(context), Surfac
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        // A 4K subtitle overlay quadruples every full-surface repaint (the compositor
+        // always repaints the whole transparent layer). Subtitle glyphs are low
+        // frequency content, so the buffer is capped instead and the display scales
+        // it: identical cost to a 1080p screen, no visible softness for text.
+        if (!surfaceSizeCapped) {
+            val capped = cappedSubtitleSurfaceSize(width, height)
+            if (capped.first != width || capped.second != height) {
+                // One shot: a device that ignores setFixedSize must not re-enter.
+                surfaceSizeCapped = true
+                holder.setFixedSize(capped.first, capped.second)
+                return
+            }
+        }
         val surface: Surface? = holder.surface
         if (surface?.isValid == true && shouldClearSubtitleSurface(clearedWidth, clearedHeight, width, height)) {
             when (val cleared = NativeAssRenderer.clearTransparentSurface(surface, width, height)) {
@@ -139,3 +153,28 @@ internal fun shouldClearSubtitleSurface(
     width: Int,
     height: Int,
 ): Boolean = width > 0 && height > 0 && (clearedWidth != width || clearedHeight != height)
+
+/** Largest subtitle buffer that keeps one full repaint inside a 60Hz budget. */
+internal const val SUBTITLE_SURFACE_MAX_WIDTH = 1920
+internal const val SUBTITLE_SURFACE_MAX_HEIGHT = 1080
+
+/**
+ * Cap the subtitle surface at 1080p and let the compositor scale it up. Returns
+ * [width] x [height] unchanged when it already fits.
+ */
+internal fun cappedSubtitleSurfaceSize(
+    width: Int,
+    height: Int,
+    maxWidth: Int = SUBTITLE_SURFACE_MAX_WIDTH,
+    maxHeight: Int = SUBTITLE_SURFACE_MAX_HEIGHT,
+): Pair<Int, Int> {
+    if (width <= 0 || height <= 0) return width to height
+    if (width <= maxWidth && height <= maxHeight) return width to height
+    val scale = minOf(
+        maxWidth.toDouble() / width,
+        maxHeight.toDouble() / height,
+    )
+    val scaledWidth = ((width * scale).toInt() / 2) * 2
+    val scaledHeight = ((height * scale).toInt() / 2) * 2
+    return scaledWidth.coerceAtLeast(2) to scaledHeight.coerceAtLeast(2)
+}
