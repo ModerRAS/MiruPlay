@@ -8,12 +8,20 @@ import com.miruplay.tv.model.ProgressRecord
 import com.miruplay.tv.model.availableVersions
 import com.miruplay.tv.model.groupEpisodeVersions
 import com.miruplay.tv.model.isCompleted
+import com.miruplay.tv.model.sortedForPlaybackQueue
 import com.miruplay.tv.model.withVersion
 
 data class LibraryContinueWatchingEpisode(
     val progress: ProgressRecord,
     val episode: Episode,
     val anime: Anime?,
+)
+
+data class LibraryContinueWatchingAnime(
+    val anime: Anime,
+    val episode: Episode,
+    val progress: ProgressRecord?,
+    val lastWatched: Long,
 )
 
 class LibraryEpisodeResolver(
@@ -89,6 +97,70 @@ class LibraryEpisodeResolver(
             }
             candidateLimit = if (candidateLimit > Int.MAX_VALUE / 2) Int.MAX_VALUE else candidateLimit * 2
         }
+    }
+
+    /**
+     * 每个番剧只给出一个续播目标：最近一次播放的单集未完成时续播该集；已完成时顺延到
+     * 它之后第一个未完成的单集。全部完成（含已无后续集可播）的番剧不进入列表。
+     */
+    suspend fun loadContinueWatchingAnimeResult(limit: Int = 20): Result<List<LibraryContinueWatchingAnime>> {
+        if (limit <= 0) return Result.success(emptyList())
+        val records = when (val result = progress.getAllProgress()) {
+            is Result.Success -> result.data
+            is Result.Error -> return Result.failure(result.error)
+        }
+        val logicalEpisodesByAnimeId = mutableMapOf<String, List<Episode>>()
+        val episodesByProgressId = mutableMapOf<String, Episode?>()
+        val animeById = mutableMapOf<String, Anime?>()
+        val latestByLogicalEpisode = records
+            .filter { it.positionMs > 0L || it.playCount > 0 }
+            .mapNotNull { record ->
+                record.toContinueWatchingEpisode(
+                    logicalEpisodesByAnimeId = logicalEpisodesByAnimeId,
+                    episodesByProgressId = episodesByProgressId,
+                    animeById = animeById,
+                )
+            }
+            .groupBy { it.episode.progressId }
+            .mapNotNull { (_, matches) -> matches.maxByOrNull { it.progress.lastWatched } }
+        val items = latestByLogicalEpisode
+            .groupBy { it.episode.animeId }
+            .mapNotNull { (animeId, animeRecords) ->
+                val latest = animeRecords.maxByOrNull { it.progress.lastWatched } ?: return@mapNotNull null
+                val anime = latest.anime
+                    ?: animeRecords.firstNotNullOfOrNull { it.anime }
+                    ?: return@mapNotNull null
+                if (!latest.episode.isCompleted(latest.progress)) {
+                    return@mapNotNull LibraryContinueWatchingAnime(
+                        anime = anime,
+                        episode = latest.episode,
+                        progress = latest.progress,
+                        lastWatched = latest.progress.lastWatched,
+                    )
+                }
+                val episodes = logicalEpisodesForAnime(animeId, logicalEpisodesByAnimeId)
+                    .sortedForPlaybackQueue()
+                val latestIndex = episodes.indexOfFirst { it.progressId == latest.episode.progressId }
+                if (latestIndex < 0) return@mapNotNull null
+                val progressByLogicalEpisode = animeRecords.associateBy { it.episode.progressId }
+                val target = episodes
+                    .drop(latestIndex + 1)
+                    .firstOrNull { candidate ->
+                        val saved = progressByLogicalEpisode[candidate.progressId]
+                        !candidate.isCompleted(saved?.progress)
+                    }
+                    ?: return@mapNotNull null
+                val targetRecord = progressByLogicalEpisode[target.progressId]
+                LibraryContinueWatchingAnime(
+                    anime = anime,
+                    episode = target,
+                    progress = targetRecord?.progress,
+                    lastWatched = latest.progress.lastWatched,
+                )
+            }
+            .sortedByDescending { it.lastWatched }
+            .take(limit)
+        return Result.success(items)
     }
 
     private suspend fun ProgressRecord.toContinueWatchingEpisode(

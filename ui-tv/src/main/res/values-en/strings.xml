@@ -513,6 +513,8 @@
     <string name="library_search_result_count">%1$s titles</string>
     <string name="library_featured_title">Top heat</string>
     <string name="library_continue_title">Continue watching</string>
+    <string name="library_series_continue_title">Continue series</string>
+    <string name="library_series_continue_subtitle">Episode %1$s</string>
     <string name="library_continue_subtitle">%1$s %2$s</string>
     <string name="library_recent_refresh">Refresh</string>
     <string name="library_recent_clear">Clear entries</string>

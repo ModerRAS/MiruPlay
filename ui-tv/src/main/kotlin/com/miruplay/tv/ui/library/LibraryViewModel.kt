@@ -7,11 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.miruplay.tv.core.common.logging.MiruLog
 import com.miruplay.tv.data.preferences.ScanPreferencesManager
 import com.miruplay.tv.model.Anime
-import com.miruplay.tv.model.Episode
 import com.miruplay.tv.model.MediaSourceInfo
 import com.miruplay.tv.model.MediaContentMode
 import com.miruplay.tv.model.PosterWallArrangement
-import com.miruplay.tv.model.ProgressRecord
 import com.miruplay.tv.model.ScanResult
 import com.miruplay.tv.core.common.UiMessage
 import com.miruplay.tv.core.common.UiText
@@ -23,6 +21,7 @@ import com.miruplay.tv.core.common.uiText
 import com.miruplay.tv.model.libraryNoContentAfterScanMessage
 import com.miruplay.tv.model.mergeSameAnimeForDisplay
 import com.miruplay.tv.repository.LibraryEpisodeResolver
+import com.miruplay.tv.repository.LibraryContinueWatchingAnime
 import com.miruplay.tv.repository.MediaIndexRepository
 import com.miruplay.tv.repository.MediaSourceRepository
 import com.miruplay.tv.repository.MetadataRepository
@@ -43,12 +42,6 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 import javax.inject.Inject
 
-data class ProgressWithEpisode(
-    val progress: ProgressRecord?,
-    val episode: Episode?,
-    val anime: Anime?
-)
-
 /**
  * Home screen states:
  * - Loading: initial load
@@ -62,7 +55,7 @@ sealed class LibraryUiState {
     data object NoSources : LibraryUiState()
     data object HasSources : LibraryUiState()
     data class HasContent(
-        val continueWatching: List<ProgressWithEpisode>,
+        val seriesContinueWatching: List<LibraryContinueWatchingAnime> = emptyList(),
         val recentlyAdded: List<Anime>,
         val allAnime: List<Anime>,
         val posterWallArrangement: PosterWallArrangement,
@@ -211,7 +204,7 @@ class LibraryViewModel @Inject constructor(
                 return LibraryLoadSnapshot(hasSources = false, hasContent = false)
             }
 
-            val continueWatching = loadContinueWatching()
+            val seriesContinueWatching = loadSeriesContinueWatching()
             val allAnimeList = loadCachedAnime(sources)
             val displayAnime = withContext(Dispatchers.Default) {
                 if (scanPreferences.mergeSameAnimeEnabled) {
@@ -221,13 +214,13 @@ class LibraryViewModel @Inject constructor(
                 }
             }
 
-            if (displayAnime.isEmpty() && continueWatching.isEmpty()) {
+            if (displayAnime.isEmpty() && seriesContinueWatching.isEmpty()) {
                 _state.value = LibraryUiState.HasSources
                 return LibraryLoadSnapshot(hasSources = true, hasContent = false)
             }
 
             _state.value = LibraryUiState.HasContent(
-                continueWatching = continueWatching,
+                seriesContinueWatching = seriesContinueWatching,
                 recentlyAdded = displayAnime.takeLast(10),
                 allAnime = displayAnime,
                 posterWallArrangement = scanPreferences.posterWallArrangement,
@@ -238,7 +231,7 @@ class LibraryViewModel @Inject constructor(
                 "Library content loaded",
                 mapOf(
                     "anime_count" to displayAnime.size.toString(),
-                    "continue_watching_count" to continueWatching.size.toString(),
+                    "series_continue_watching_count" to seriesContinueWatching.size.toString(),
                     "duration_ms" to (SystemClock.elapsedRealtime() - startedAt).toString()
                 )
             )
@@ -257,14 +250,8 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    private suspend fun loadContinueWatching(): List<ProgressWithEpisode> =
-        libraryEpisodeResolver.loadContinueWatchingEpisodes().map { item ->
-            ProgressWithEpisode(
-                progress = item.progress,
-                episode = item.episode,
-                anime = item.anime,
-            )
-        }
+    private suspend fun loadSeriesContinueWatching(): List<LibraryContinueWatchingAnime> =
+        libraryEpisodeResolver.loadContinueWatchingAnimeResult().getOrNull().orEmpty()
 
     private suspend fun loadCachedAnime(sources: List<MediaSourceInfo>): List<Anime> {
         val metadataKeys = sources.flatMap { source ->

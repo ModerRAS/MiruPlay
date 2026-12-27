@@ -118,6 +118,13 @@ fun libraryFeaturedSectionTitle(): UiText = uiText("library_featured_title", "�
 
 fun libraryContinueWatchingSectionTitle(): UiText = uiText("library_continue_title", "继续观看")
 
+fun librarySeriesContinueTitle(): UiText = uiText("library_series_continue_title", "继续追番")
+
+fun librarySeriesContinueSubtitle(episodeNumber: Int?): UiText =
+    episodeNumber?.let {
+        UiText("library_series_continue_subtitle", listOf(it), "第 $it 集")
+    } ?: librarySeriesContinueTitle()
+
 fun libraryContinueWatchingSubtitle(episodeNumber: Int?): UiText =
     episodeNumber?.let {
         UiText("library_continue_subtitle", listOf(libraryContinueWatchingSectionTitle(), it), "${libraryContinueWatchingSectionTitle().fallback} ${it.toString().padStart(2, '0')}")

@@ -1200,6 +1200,46 @@ private fun MiruPlayNavigation(
                             mapOf("anime_id" to animeId)
                         )
                     }
+                },
+                onPlayEpisode = { episode ->
+                    scope.launch {
+                        runCatching {
+                            MiruLog.i(
+                                "MiruPlayNavigation",
+                                "Series continue playback requested",
+                                mapOf(
+                                    "episode_id" to episode.id,
+                                    "anime_id" to episode.animeId,
+                                    "episode_number" to episode.episodeNumber.toString(),
+                                )
+                            )
+                            val source = episodePlaybackSourceResolver.build(episode)
+                            val encodedPath = Uri.encode(source.uri)
+                            val encodedSource = Uri.encode(source.mediaSourceId)
+                            val encodedEpisode = Uri.encode(source.episodeId ?: "")
+                            val encodedProgress = Uri.encode(source.progressId ?: "")
+                            navController.navigate(
+                                NavRoutes.player(
+                                    uri = encodedPath,
+                                    mediaSourceId = encodedSource,
+                                    startPosition = source.startPosition,
+                                    episodeId = encodedEpisode,
+                                    progressId = encodedProgress,
+                                )
+                            )
+                        }.onFailure { error ->
+                            MiruLog.e(
+                                "MiruPlayNavigation",
+                                "Failed to open series continue playback",
+                                error,
+                                mapOf(
+                                    "episode_id" to episode.id,
+                                    "anime_id" to episode.animeId,
+                                    "episode_number" to episode.episodeNumber.toString(),
+                                )
+                            )
+                        }
+                    }
                 }
             )
         }
