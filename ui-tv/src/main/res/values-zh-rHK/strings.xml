@@ -364,6 +364,8 @@
     <string name="library_collected_count">已收錄 %1$s 部</string>
     <string name="library_continue_subtitle">%1$s %2$s</string>
     <string name="library_continue_title">繼續觀看</string>
+    <string name="library_series_continue_title">繼續追番</string>
+    <string name="library_series_continue_subtitle">第 %1$s 集</string>
     <string name="library_details_empty">選擇媒體後會在這裡顯示詳細資訊。</string>
     <string name="library_details_title">媒體詳情</string>
     <string name="library_featured_title">最高熱度</string>

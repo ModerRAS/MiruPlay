@@ -36,14 +36,16 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
 import com.miruplay.tv.model.Anime
+import com.miruplay.tv.model.Episode
 import com.miruplay.tv.model.PosterWallArrangement
+import com.miruplay.tv.model.availableVersions
 import com.miruplay.tv.model.displayTitle
 import com.miruplay.tv.model.libraryAddSourceActionLabel
 import com.miruplay.tv.model.libraryCancelScanActionLabel
 import com.miruplay.tv.ui.common.resolve
-import com.miruplay.tv.model.libraryContinueWatchingSubtitle
 import com.miruplay.tv.model.libraryCollectedCountLabel
-import com.miruplay.tv.model.libraryContinueWatchingSectionTitle
+import com.miruplay.tv.model.librarySeriesContinueSubtitle
+import com.miruplay.tv.model.librarySeriesContinueTitle
 import com.miruplay.tv.model.libraryFeaturedSectionTitle
 import com.miruplay.tv.model.libraryFilesScannedLabel
 import com.miruplay.tv.model.libraryHasSourcesEmptyMessage
@@ -61,7 +63,9 @@ import com.miruplay.tv.model.librarySubtitleLabel
 import com.miruplay.tv.model.libraryTitleLabel
 import com.miruplay.tv.model.progressFraction
 import com.miruplay.tv.model.posterWallSections
+import com.miruplay.tv.model.withVersion
 import com.miruplay.tv.scanner.LibraryScanState
+import com.miruplay.tv.repository.LibraryContinueWatchingAnime
 import com.miruplay.tv.ui.components.*
 import com.miruplay.tv.ui.theme.*
 import kotlinx.coroutines.delay
@@ -72,6 +76,7 @@ fun LibraryScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToSchedule: () -> Unit,
     onNavigateToDetail: (String) -> Unit,
+    onPlayEpisode: (Episode) -> Unit = {},
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.state.collectAsStateWithLifecycle()
@@ -79,6 +84,7 @@ fun LibraryScreen(
     var searchQuery by remember { mutableStateOf("") }
     var searchActive by remember { mutableStateOf(false) }
     var restoreSearchFocus by remember { mutableStateOf(false) }
+    var versionChoice by remember { mutableStateOf<Episode?>(null) }
     val headerFocusRequester = remember { FocusRequester() }
     val contentState = uiState as? LibraryUiState.HasContent
     val initialContentFocus = rememberInitialFocusHandle(
@@ -91,6 +97,17 @@ fun LibraryScreen(
         searchActive = false
         searchQuery = ""
         restoreSearchFocus = true
+    }
+    BackHandler(enabled = versionChoice != null) {
+        versionChoice = null
+    }
+
+    val requestPlay: (Episode) -> Unit = { episode ->
+        if (episode.availableVersions().size > 1) {
+            versionChoice = episode
+        } else {
+            onPlayEpisode(episode)
+        }
     }
 
     LaunchedEffect(searchActive, restoreSearchFocus) {
@@ -164,7 +181,7 @@ fun LibraryScreen(
                 
                 is LibraryUiState.HasContent -> {
                     LibraryContent(
-                        continueWatching = state.continueWatching,
+                        seriesContinueWatching = state.seriesContinueWatching,
                         recentlyAdded = state.recentlyAdded,
                         allAnime = state.allAnime,
                         posterWallArrangement = state.posterWallArrangement,
@@ -173,12 +190,24 @@ fun LibraryScreen(
                         initialContentFocus = initialContentFocus,
                         onPrimaryDirectionUp = { headerFocusRequester.requestFocus() },
                         onNavigateToDetail = onNavigateToDetail,
+                        onPlayEpisode = requestPlay,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
             }
         }
+    }
+
+    versionChoice?.let { episode ->
+        EpisodeVersionDialog(
+            episode = episode,
+            onDismiss = { versionChoice = null },
+            onPlay = { version ->
+                versionChoice = null
+                onPlayEpisode(episode.withVersion(version))
+            },
+        )
     }
 }
 
@@ -418,7 +447,7 @@ private const val LibraryPosterColumns = 6
 
 @Composable
 private fun LibraryContent(
-    continueWatching: List<ProgressWithEpisode>,
+    seriesContinueWatching: List<LibraryContinueWatchingAnime>,
     recentlyAdded: List<Anime>,
     allAnime: List<Anime>,
     posterWallArrangement: PosterWallArrangement,
@@ -427,6 +456,7 @@ private fun LibraryContent(
     initialContentFocus: InitialFocusHandle,
     onPrimaryDirectionUp: () -> Unit,
     onNavigateToDetail: (String) -> Unit,
+    onPlayEpisode: (Episode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val normalizedQuery = searchQuery.trim()
@@ -446,11 +476,11 @@ private fun LibraryContent(
                 .thenBy { it.displayTitle() }
         ).take(8)
     }
-    val continueItems = remember(continueWatching) {
-        continueWatching.filter { it.anime != null }
-    }
     val recentItems = remember(recentlyAdded) {
         recentlyAdded.filter { it.id.isNotBlank() }
+    }
+    val seriesContinueItems = remember(seriesContinueWatching) {
+        seriesContinueWatching.filter { it.anime.id.isNotBlank() }
     }
     val searchRows = remember(library, normalizedQuery) {
         if (normalizedQuery.isEmpty()) emptyList() else library.chunked(LibraryPosterColumns)
@@ -547,22 +577,20 @@ private fun LibraryContent(
             }
         }
 
-        if (normalizedQuery.isEmpty() && continueItems.isNotEmpty()) {
-            item(key = "continue") {
-                SectionHeader(title = libraryContinueWatchingSectionTitle().resolve())
+        if (normalizedQuery.isEmpty() && seriesContinueItems.isNotEmpty()) {
+            item(key = "series-continue") {
+                SectionHeader(title = librarySeriesContinueTitle().resolve())
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(end = 24.dp),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 30.dp),
                 ) {
-                    items(continueItems, key = { it.episode?.id ?: it.anime?.id.orEmpty() }) { item ->
-                        val anime = item.anime ?: return@items
-                        val episode = item.episode
+                    items(seriesContinueItems, key = { it.anime.id }) { item ->
                         AnimePosterCard(
-                            anime = anime,
-                            subtitle = libraryContinueWatchingSubtitle(episode?.episodeNumber),
-                            progress = episode?.progressFraction(item.progress) ?: 0f,
-                            onClick = { onNavigateToDetail(anime.id) },
+                            anime = item.anime,
+                            subtitle = librarySeriesContinueSubtitle(item.episode.episodeNumber),
+                            progress = item.progress?.let { item.episode.progressFraction(it) } ?: 0f,
+                            onClick = { onPlayEpisode(item.episode) },
                         )
                     }
                 }

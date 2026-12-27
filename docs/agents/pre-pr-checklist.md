@@ -116,6 +116,8 @@ Re-verify when: navigation, mode selection, detail/library screens, metadata joi
 - ✦ **Library**: grid loads, refresh, scan doesn't duplicate entries
 - ✦ **Episode dedup** by (season, episode) — file-count inflation stays fixed
 - ✦ **Detail screen**: metadata join, episode list, comments via `bangumiEpisodeId` end-to-end
+- ✦ **TV library resume**: the home screen has only one series-grouped 「继续追番」 row, one card per series; a latest unfinished episode resumes itself, a finished latest episode advances to the first later unfinished logical episode in order, and a completed series without a next episode is hidden. The old per-episode resume row is gone while WebControl `continueWatching` remains per-episode.
+- ✦ **Resume target version**: tapping a multi-version target opens `EpisodeVersionDialog` for a manual choice; a single-version target plays directly. Normal playback auto-next still uses `NextPlaybackSourceResolver` and its existing version policy, without the series-card selection rule.
 
 ### 5.5 Media sources (`media-source`, `scanner`, MainActivity)
 Re-verify when: source adapters, scanner, source config.
@@ -433,3 +435,27 @@ Not device-verified：
 - [真机] HK1 2.19.0：清缓存后打开时间表，logcat `GET .../api/schedule/latest` → `200 (1293ms, 69645-byte body)`；UI 显示 `2026-fall · 2026-09-21 至 2026-12-31`、周一 11 条、`媒体库匹配 0/83`、「时间未知」行与「时间有争议」标记均可见；无「网络不可用」/「数据格式无法识别」文案，无 AndroidRuntime:E。证据：`artifacts/miruplay-airradar/androidtv-08-time-unknown-fix.png`、`androidtv-09-time-unknown-row.png`、`androidtv-08-logcat-redacted.txt`。
 - [真机] 设置地址改写为完整 `.../api/schedule/latest` 后仍只请求一次正确路径并 200（自动去后缀）；恢复 base 地址后再次 200，两次均正常解析。
 - 单测：null time/timeKnown/disputed 解析、默认值字段显式 null 的 coerce、时间未知分组与排序、stale banner 文案区分（解析失败不得含「网络」）、完整接口地址去后缀、client nullable payload 解析、repository 解析失败回退 stale 且 `error=InvalidData`。
+
+### TV 首页番剧级「继续追番」（v2.20）
+
+Own checks：
+
+- `LibraryEpisodeResolverTest`（19 个通过，其中 7 个新增/更新）：最近在追未完成 → 续本集；最近已完成 → 下一个逻辑未完成集；后面都已完成 → 隐藏；每番一张卡、排序与 limit；多版本目标保留完整版本列表；进度读取错误传播。
+- `LibraryUiConventionsTest`（4 个通过）及 `:ui-tv:testDebugUnitTest`（37 suites / 134 tests，0 failures/errors）：新文案、续播行和版本选择路径。
+- `:app:assembleDebug --offline` 通过；版本按线上最新稳定版 `v2.19.822` 升到 `2.20.0`（新增用户可见工作流，minor 级）。
+- 全量门禁 `./gradlew test lint --console=plain`：`BUILD SUCCESSFUL`，退出码 0；全模块单测结果 0 failures / 0 errors（3 skipped）。Lint 仍有既有 warning（Compose 自定义 lint 注册表 API 版本等），无 error；首次离线 lint 因未缓存的 androidTest 依赖失败，联网补齐依赖后通过。
+- [真机] HK1 RBOX K8（Android 13）安装 2.20.0 debug：用临时演示数据库仅保留「第 5 集已看完」一条进度，冷启动首页只出现一张「继续追番」卡，副标题为第 6 集，没有旧按单集续播行。
+- [真机] 点击该卡弹出「第 6 集 · 选择播放版本」，有两个版本；手动选第二版本后进入 Exo 真实 WebDAV 播放，logcat 见 `Video first frame rendered`，播放器标题显示第 6 集并渲染画面与内嵌字幕。
+- 录制后已还原设备原始数据库，设备 DB sha256 与录制前备份一致；演示库/截图/视频均未提交。
+
+Cross-checks：
+
+- WebControl 的 `continueWatching` 仍由 `loadContinueWatchingEpisodes…` 按单集返回，不经过新番剧投影。
+- 正常播放器自动下一集未改：仍走 `NextPlaybackSourceResolver`，自动版本策略仍由 `PlayerViewModel.shouldChooseEpisodeVersion` 决定；没有把续播卡的「手选版本」逻辑带过去。
+- 无数据库 schema 或持久化格式改动；旧进度仍用原 `ProgressRepository` 读取。
+
+Not device-verified / known limitations：
+
+- 本次真机只走多版本目标的手选分支；单版本直接播走代码分支与单测，未单独在 HK1 点击验证。
+- 正常播放器自动下一集与 WebControl 按单集续播只做了代码交叉检查，本轮没有在设备上触发；录屏无音轨，未核验声音；未逐条断言所有 logcat 均无既有警告。
+- 原 HK1 数据库含多条孤儿/测试进度时首次投影约 75 秒（`getAllProgress` 后逐条解析）；仅保留一条有效进度的演示库加载正常。该历史数据放大问题本 PR 未修复，后续可先按番聚合或过滤孤儿记录再解析。

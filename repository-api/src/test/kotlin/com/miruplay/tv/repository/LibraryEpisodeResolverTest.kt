@@ -7,6 +7,7 @@ import com.miruplay.tv.model.Episode
 import com.miruplay.tv.model.MediaSourceInfo
 import com.miruplay.tv.model.MediaSourceInfoConventions
 import com.miruplay.tv.model.ProgressRecord
+import com.miruplay.tv.model.availableVersions
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -334,6 +335,208 @@ class LibraryEpisodeResolverTest {
         assertTrue(resolver.loadContinueWatchingEpisodes().isEmpty())
     }
 
+    @Test
+    fun `series continue advances to the next episode after the latest one is completed`() = runBlocking {
+        val episodes = (1..6).map { number ->
+            Episode(
+                id = "ep-$number",
+                animeId = "show",
+                episodeNumber = number,
+                duration = 100_000L,
+                filePath = "D:/Anime/Show/$number.mkv",
+                fileName = "$number.mkv",
+            )
+        }
+        val records = (1..5).map { number ->
+            ProgressRecord("ep-$number", positionMs = 100_000L, lastWatched = 100L + number)
+        }
+        val resolver = resolver(
+            cachedAnime = mapOf("show" to Anime(id = "show", title = "Show")),
+            cachedEpisodes = mapOf("show" to episodes),
+            progressRecords = records,
+        )
+
+        val item = resolver.loadContinueWatchingAnimeResult().getOrNull()!!.single()
+
+        assertEquals("show", item.anime.id)
+        assertEquals(6, item.episode.episodeNumber)
+        assertNull(item.progress)
+        assertEquals(105L, item.lastWatched)
+    }
+
+    @Test
+    fun `series continue resumes the latest in-progress episode`() = runBlocking {
+        val episodes = (1..6).map { number ->
+            Episode(
+                id = "ep-$number",
+                animeId = "show",
+                episodeNumber = number,
+                duration = 100_000L,
+                filePath = "D:/Anime/Show/$number.mkv",
+                fileName = "$number.mkv",
+            )
+        }
+        val resolver = resolver(
+            cachedAnime = mapOf("show" to Anime(id = "show", title = "Show")),
+            cachedEpisodes = mapOf("show" to episodes),
+            progressRecords = listOf(
+                ProgressRecord("ep-1", positionMs = 100_000L, lastWatched = 100L),
+                ProgressRecord("ep-2", positionMs = 30_000L, lastWatched = 200L),
+                ProgressRecord("ep-3", positionMs = 50_000L, lastWatched = 300L),
+            ),
+        )
+
+        val item = resolver.loadContinueWatchingAnimeResult().getOrNull()!!.single()
+
+        assertEquals(3, item.episode.episodeNumber)
+        assertEquals(50_000L, item.progress?.positionMs)
+        assertEquals(300L, item.lastWatched)
+    }
+
+    @Test
+    fun `series continue advances from latest completed episode even with older partial episode`() = runBlocking {
+        val episodes = (1..6).map { number ->
+            Episode(
+                id = "ep-$number",
+                animeId = "show",
+                episodeNumber = number,
+                duration = 100_000L,
+                filePath = "D:/Anime/Show/$number.mkv",
+                fileName = "$number.mkv",
+            )
+        }
+        val resolver = resolver(
+            cachedAnime = mapOf("show" to Anime(id = "show", title = "Show")),
+            cachedEpisodes = mapOf("show" to episodes),
+            progressRecords = listOf(
+                ProgressRecord("ep-3", positionMs = 30_000L, lastWatched = 300L),
+                ProgressRecord("ep-5", positionMs = 100_000L, lastWatched = 500L),
+            ),
+        )
+
+        val item = resolver.loadContinueWatchingAnimeResult().getOrNull()!!.single()
+
+        assertEquals(6, item.episode.episodeNumber)
+    }
+
+    @Test
+    fun `series continue skips later completed episodes and hides finished series`() = runBlocking {
+        val episodes = (1..7).map { number ->
+            Episode(
+                id = "ep-$number",
+                animeId = "show",
+                episodeNumber = number,
+                duration = 100_000L,
+                filePath = "D:/Anime/Show/$number.mkv",
+                fileName = "$number.mkv",
+                bangumiCollectionType = if (number == 6) 2 else null,
+            )
+        }
+        val show = Anime(id = "show", title = "Show")
+        val resolver = resolver(
+            cachedAnime = mapOf("show" to show),
+            cachedEpisodes = mapOf("show" to episodes),
+            progressRecords = listOf(
+                ProgressRecord("ep-5", positionMs = 100_000L, lastWatched = 500L),
+            ),
+        )
+
+        val item = resolver.loadContinueWatchingAnimeResult().getOrNull()!!.single()
+        assertEquals(7, item.episode.episodeNumber)
+
+        val finished = resolver(
+            cachedAnime = mapOf("show" to show),
+            cachedEpisodes = mapOf("show" to episodes),
+            progressRecords = (1..7).map { number ->
+                ProgressRecord("ep-$number", positionMs = 100_000L, lastWatched = number.toLong())
+            },
+        )
+        assertTrue(finished.loadContinueWatchingAnimeResult().getOrNull()!!.isEmpty())
+    }
+
+    @Test
+    fun `series continue returns one card per anime ordered by latest watch and respects limit`() = runBlocking {
+        val animeA = Anime(id = "a", title = "A")
+        val animeB = Anime(id = "b", title = "B")
+        val animeC = Anime(id = "c", title = "C")
+        fun episode(animeId: String, number: Int) = Episode(
+            id = "$animeId-$number",
+            animeId = animeId,
+            episodeNumber = number,
+            duration = 100_000L,
+            filePath = "D:/Anime/$animeId/$number.mkv",
+            fileName = "$number.mkv",
+        )
+        val resolver = resolver(
+            cachedAnime = mapOf("a" to animeA, "b" to animeB, "c" to animeC),
+            cachedEpisodes = mapOf(
+                "a" to listOf(episode("a", 1)),
+                "b" to listOf(episode("b", 1), episode("b", 2)),
+                "c" to listOf(episode("c", 1)),
+            ),
+            progressRecords = listOf(
+                ProgressRecord("a-1", positionMs = 100_000L, lastWatched = 900L),
+                ProgressRecord("b-1", positionMs = 40_000L, lastWatched = 200L),
+                ProgressRecord("b-2", positionMs = 10_000L, lastWatched = 250L),
+                ProgressRecord("c-1", positionMs = 20_000L, lastWatched = 300L),
+            ),
+        )
+
+        val all = resolver.loadContinueWatchingAnimeResult().getOrNull()!!
+        assertEquals(listOf("c", "b"), all.map { it.anime.id })
+        assertEquals(2, all.single { it.anime.id == "b" }.episode.episodeNumber)
+
+        val limited = resolver.loadContinueWatchingAnimeResult(limit = 1).getOrNull()!!
+        assertEquals(listOf("c"), limited.map { it.anime.id })
+        assertTrue(resolver.loadContinueWatchingAnimeResult(limit = 0).getOrNull()!!.isEmpty())
+    }
+
+    @Test
+    fun `series continue returns all next episode versions for manual selection`() = runBlocking {
+        val ep5 = Episode(
+            id = "ep5-sd",
+            animeId = "show",
+            episodeNumber = 5,
+            duration = 100_000L,
+            filePath = "D:/Anime/Show/720/05.mkv",
+            fileName = "05.mkv",
+        )
+        val ep6Hd = Episode(
+            id = "ep6-hd",
+            animeId = "show",
+            episodeNumber = 6,
+            duration = 100_000L,
+            filePath = "D:/Anime/Show/1080/06.mkv",
+            fileName = "06.mkv",
+        )
+        val ep6Sd = ep6Hd.copy(id = "ep6-sd", filePath = "D:/Anime/Show/720/06.mkv")
+        val resolver = resolver(
+            cachedAnime = mapOf("show" to Anime(id = "show", title = "Show")),
+            cachedEpisodes = mapOf("show" to listOf(ep5, ep6Hd, ep6Sd)),
+            progressRecords = listOf(
+                ProgressRecord("show#S1E5", positionMs = 100_000L, lastWatched = 500L),
+            ),
+        )
+
+        val item = resolver.loadContinueWatchingAnimeResult().getOrNull()!!.single()
+
+        assertEquals(6, item.episode.episodeNumber)
+        val versions = item.episode.availableVersions()
+        assertEquals(setOf("ep6-hd", "ep6-sd"), versions.map { it.episodeId }.toSet())
+        assertEquals(
+            setOf("D:/Anime/Show/1080/06.mkv", "D:/Anime/Show/720/06.mkv"),
+            versions.map { it.filePath }.toSet(),
+        )
+    }
+
+    @Test
+    fun `series continue result preserves progress errors`() = runBlocking {
+        val error = AppError.MediaSourceError.NotFound("progress-store")
+        val resolver = resolver(progressError = error)
+
+        assertEquals(Result.failure(error), resolver.loadContinueWatchingAnimeResult())
+    }
+
     private fun resolver(
         sources: List<MediaSourceInfo> = emptyList(),
         entries: List<MediaIndexEntry> = emptyList(),
@@ -465,7 +668,7 @@ class LibraryEpisodeResolverTest {
             Result.success(records.firstOrNull { it.episodeId == episodeId })
 
         override suspend fun getAllProgress(): Result<List<ProgressRecord>> =
-            Result.success(records)
+            error?.let { Result.failure(it) } ?: Result.success(records)
 
         override suspend fun deleteProgress(episodeId: String): Result<Unit> =
             Result.success(Unit)

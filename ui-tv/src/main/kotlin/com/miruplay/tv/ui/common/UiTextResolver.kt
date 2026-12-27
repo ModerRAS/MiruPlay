@@ -372,6 +372,8 @@ internal fun uiTextResId(key: String): Int =
         "library_collected_count" -> R.string.library_collected_count
         "library_continue_subtitle" -> R.string.library_continue_subtitle
         "library_continue_title" -> R.string.library_continue_title
+        "library_series_continue_title" -> R.string.library_series_continue_title
+        "library_series_continue_subtitle" -> R.string.library_series_continue_subtitle
         "library_details_empty" -> R.string.library_details_empty
         "library_details_title" -> R.string.library_details_title
         "library_featured_title" -> R.string.library_featured_title
